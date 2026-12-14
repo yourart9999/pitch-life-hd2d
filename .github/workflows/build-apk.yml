@@ -78,3 +78,18 @@ jobs:
             build/android/${{ env.APK_NAME }}
             build/pc/PitchLifeHD2D_Win.exe
           retention-days: 90
+
+      - name: Publish APK & PC EXE to GitHub Releases (Direct Download)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0-demo"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "build/android/${APK_NAME}" "build/pc/PitchLifeHD2D_Win.exe" --clobber
+          else
+            gh release create "$TAG" "build/android/${APK_NAME}" "build/pc/PitchLifeHD2D_Win.exe" \
+              --title "Pitch & Life HD-2D — Demo v1.0 (Android APK + PC)" \
+              --notes "ไฟล์ติดตั้งเกม **Pitch & Life HD-2D (Demo v1.0)** พร้อมเล่นทันที:
+          - 📱 **Android:** โหลดไฟล์ \`PitchLifeHD2D_Demo.apk\` ลงมือถือ Android แล้วกดติดตั้งเล่นได้เลย
+          - 💻 **Windows PC:** โหลดไฟล์ \`PitchLifeHD2D_Win.exe\` ดับเบิลคลิกเปิดเล่นได้เลย (รองรับโหมด PC Extended แบบ FM26)"
+          fi
