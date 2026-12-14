@@ -1,15 +1,15 @@
 extends Node3D
-## Playable HD-2D 3D Open Town & Life Simulation Scene!
-## - Dynamically themes buildings, ground, and lighting to whichever of the 10 Cities your club is in.
-## - 4 Time-of-Day HD-2D lighting states (Morning / Afternoon / Evening / Night streetlamps).
-## - Power outage actually shuts off your Home apartment porch light!
-## - 5 Interactive Zones (Home, Shop, Side Job, Training Ground, Stadium Gate) + 6 Walkable NPCs
-##   (Family, Coach, Captain, Best Friend, Rival Teammate, Board Director — NO girlfriend!).
-## - Full Mobile TouchJoystick + PC Keyboard/Gamepad + PC Extended Live Side Dashboard!
+## Redesigned HD-2D Open Town & Life Sim Scene applying ALL 4 Game UI Types:
+## 1. Diegetic UI: In-world Smartphone launcher (Mobile) / Workstation (PC), power-outage dim home lamp
+## 2. Non-Diegetic UI: Clean Role-Colored HUD, Persona-5-style Next Objective Card, Separate Mobile vs PC layout
+## 3. Spatial UI: 3D Waypoint Pointer Arrow around player feet + 3D NPC Relationship Rings (Green/Gold/Red)
+## 4. Meta UI: Screen-edge vignette overlay for hunger/exhaustion/power outage
+## Plus strictly Role-Specific Building Actions (Player vs Coach vs Board)!
 
 var _player: Node3D
 var _player_sprite: Sprite3D
 var _player_shadow: Sprite3D
+var _waypoint_arrow: MeshInstance3D
 var _player_anim: float = 0.0
 var _player_facing: Vector3 = Vector3(0, 0, 1)
 
@@ -23,23 +23,29 @@ var _interactables: Array[Dictionary] = []
 var _nearest_interactable: Dictionary = {}
 
 # UI Layers
+var _meta_overlay: MetaOverlay
 var _hud_layer: CanvasLayer
 var _modal_layer: CanvasLayer
 var _touch_ui: TouchControlsOverlay
 var _active_modal: Control = null
 
-# HUD Controls
+# Non-Diegetic HUD Controls
+var _role_badge_slot: Control
 var _header_lbl: Label
 var _cash_lbl: Label
 var _hunger_bar: ProgressBar
 var _energy_bar: ProgressBar
 var _hygiene_bar: ProgressBar
 var _morale_bar: ProgressBar
+var _objective_panel: PanelContainer
+var _objective_lbl: Label
+var _hub_btn: Button
+var _match_btn: Button
 var _prompt_btn: Button
 var _toast_lbl: Label
 var _pc_side_panel: PanelContainer
 var _pc_side_lbl: Label
-var _bill_warn_lbl: Label
+var _pc_hint_bar: PanelContainer
 
 
 func _ready() -> void:
@@ -55,6 +61,7 @@ func _ready() -> void:
 	_refresh_hud()
 
 	EventBus.stats_updated.connect(_refresh_hud)
+	EventBus.relation_changed.connect(func(_id: String, _d: int) -> void: _update_npc_rings())
 	EventBus.time_slot_changed.connect(func(_i: int, _n: String) -> void: _apply_time_of_day_lighting())
 	EventBus.club_changed.connect(func(_cid: String, _city: String) -> void:
 		_rebuild_city_world()
@@ -62,14 +69,13 @@ func _ready() -> void:
 		_refresh_hud()
 	)
 	EventBus.graphics_changed.connect(_apply_graphics_quality)
-	EventBus.edition_changed.connect(func(_n: String) -> void: _refresh_pc_side_panel())
+	EventBus.edition_changed.connect(func(_n: String) -> void: _refresh_platform_hud())
 	EventBus.toast_message.connect(_show_toast)
 	EventBus.dilemma_triggered.connect(_open_dilemma_modal)
 	EventBus.career_ended.connect(_open_retirement_modal)
 
 	AudioManager.play_bgm("bgm_town")
 
-	# If there's an unresolved weekly dilemma, present it immediately!
 	if not GameState.pending_dilemma.is_empty():
 		call_deferred("_open_dilemma_modal", GameState.pending_dilemma)
 
@@ -129,13 +135,28 @@ func _build_player() -> void:
 	_player_shadow.position = Vector3(0, 0.03, 0)
 	_player.add_child(_player_shadow)
 
+	# SPATIAL UI: 3D Objective Waypoint Pointer orbiting player feet!
+	_waypoint_arrow = MeshInstance3D.new()
+	var prism := PrismMesh.new()
+	prism.size = Vector3(0.36, 0.48, 0.14)
+	_waypoint_arrow.mesh = prism
+	var wmat := StandardMaterial3D.new()
+	wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wmat.albedo_color = UIFactory.get_role_accent(GameState.role)
+	wmat.emission_enabled = true
+	wmat.emission = UIFactory.get_role_accent(GameState.role)
+	wmat.emission_energy_multiplier = 1.8
+	_waypoint_arrow.material_override = wmat
+	_waypoint_arrow.position = Vector3(0, 0.08, 1.0)
+	_player.add_child(_waypoint_arrow)
+
 	var tag := Label3D.new()
 	tag.text = GameState.player_name
 	tag.font_size = 22
 	tag.pixel_size = 0.0085
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	tag.position = Vector3(0, 1.95, 0)
-	tag.modulate = UIFactory.COL_GOLD
+	tag.modulate = UIFactory.get_role_accent(GameState.role).lightened(0.25)
 	tag.outline_size = 7
 	_player.add_child(tag)
 
@@ -153,8 +174,9 @@ func _rebuild_city_world() -> void:
 	var g_col: Color = city["ground_color"]
 	var b_col: Color = city["building_color"]
 	var acc_col: Color = city["accent_color"]
+	var h_name: String = str(WorldData.HOUSING_TIERS[GameState.housing_index]["name"])
 
-	# Split ground into 2 chunks (West & East) to comfortably obey Mobile Renderer's 8-light-per-mesh rule!
+	# Split ground into 2 chunks to stay well under Mobile Renderer's 8-light-per-mesh limit
 	for chunk_x in [-9.0, 9.0]:
 		var ground := MeshInstance3D.new()
 		var gm := PlaneMesh.new()
@@ -170,19 +192,20 @@ func _rebuild_city_world() -> void:
 		ground.material_override = gmat
 		_city_root.add_child(ground)
 
-	# 5 Interactive HD-2D Town Buildings
+	# 5 Role-Specific HD-2D Buildings
 	var bldgs: Array[Dictionary] = [
-		{"id": "zone_home", "name": "ที่พักของคุณ (%s)" % WorldData.HOUSING_TIERS[GameState.housing_index]["name"], "pos": Vector3(-11.0, 0.0, -5.2), "size": Vector3(5.2, 4.2, 4.0), "col": b_col, "door": Vector3(-11.0, 0.0, -2.5), "is_home": true},
-		{"id": "zone_shop", "name": "ร้านค้าเมือง & ของฝาก", "pos": Vector3(-3.8, 0.0, -5.2), "size": Vector3(5.0, 3.8, 3.8), "col": acc_col.lerp(b_col, 0.5), "door": Vector3(-3.8, 0.0, -2.5)},
-		{"id": "zone_job", "name": "งานเสริม: %s" % city["side_job_name"], "pos": Vector3(3.8, 0.0, -5.2), "size": Vector3(5.0, 3.8, 3.8), "col": b_col.darkened(0.15), "door": Vector3(3.8, 0.0, -2.5)},
-		{"id": "zone_train", "name": "สนามซ้อมสโมสร", "pos": Vector3(11.2, 0.0, -5.2), "size": Vector3(5.6, 2.6, 4.2), "col": Color(0.22, 0.56, 0.34), "door": Vector3(11.2, 0.0, -2.5)},
-		{"id": "zone_stadium", "name": "ประตูสนามแข่งขัน (Match Day)", "pos": Vector3(0.0, 0.0, 6.4), "size": Vector3(8.5, 4.6, 3.4), "col": acc_col, "door": Vector3(0.0, 0.0, 4.1)},
+		{"id": "zone_home", "pos": Vector3(-11.0, 0.0, -5.2), "size": Vector3(5.2, 4.2, 4.0), "col": b_col, "door": Vector3(-11.0, 0.0, -2.5), "is_home": true},
+		{"id": "zone_shop", "pos": Vector3(-3.8, 0.0, -5.2), "size": Vector3(5.0, 3.8, 3.8), "col": acc_col.lerp(b_col, 0.5), "door": Vector3(-3.8, 0.0, -2.5)},
+		{"id": "zone_job", "pos": Vector3(3.8, 0.0, -5.2), "size": Vector3(5.0, 3.8, 3.8), "col": b_col.darkened(0.15), "door": Vector3(3.8, 0.0, -2.5)},
+		{"id": "zone_train", "pos": Vector3(11.2, 0.0, -5.2), "size": Vector3(5.6, 2.6, 4.2), "col": Color(0.22, 0.56, 0.34), "door": Vector3(11.2, 0.0, -2.5)},
+		{"id": "zone_stadium", "pos": Vector3(0.0, 0.0, 6.4), "size": Vector3(8.5, 4.6, 3.4), "col": acc_col, "door": Vector3(0.0, 0.0, 4.1)},
 	]
-
 	for b: Dictionary in bldgs:
+		var meta: Dictionary = RoleSystem.get_building_role_meta(str(b["id"]), GameState.role, city, h_name)
+		b["name"] = meta["name"]
+		b["hint"] = meta["hint"]
 		_spawn_building(b)
 
-	# Decorative Pixel Trees & 3 Streetlamps (Total OmniLights <= 4 -> ultra fast on Android!)
 	for tx in [-15.2, -7.4, 0.0, 7.6, 15.2]:
 		var tree := Sprite3D.new()
 		tree.texture = load("res://assets/sprites/tree.png")
@@ -197,7 +220,7 @@ func _rebuild_city_world() -> void:
 	for lx in [-7.5, 0.0, 7.5]:
 		_spawn_streetlamp(Vector3(lx, 0.0, -1.8))
 
-	# Spawn Walkable NPCs (Family, Coach, Board, Shopkeeper, Captain, Best Friend, Rival)
+	# Walkable NPCs with Spatial Relationship Rings!
 	var npc_spots: Dictionary = {
 		"npc_family": Vector3(-13.2, 0.0, -1.4),
 		"npc_shop": Vector3(-5.8, 0.0, -1.6),
@@ -228,7 +251,6 @@ func _spawn_building(b: Dictionary) -> void:
 	box.material_override = mat
 	_city_root.add_child(box)
 
-	# Glowing Door Marker Disc on Ground
 	var marker := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
 	cm.top_radius = 0.72
@@ -245,14 +267,13 @@ func _spawn_building(b: Dictionary) -> void:
 	marker.material_override = mmat
 	_city_root.add_child(marker)
 
-	# Floating Signboard Label3D
 	var lbl := Label3D.new()
-	lbl.text = str(b["name"])
-	lbl.font_size = 24
-	lbl.pixel_size = 0.01
+	lbl.text = "%s\n(%s)" % [str(b["name"]), str(b["hint"])]
+	lbl.font_size = 20
+	lbl.pixel_size = 0.0095
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lbl.position = b["pos"] + Vector3(0.0, b["size"].y + 0.85, 0.0)
-	lbl.modulate = Color(1.0, 0.94, 0.72)
+	lbl.position = b["pos"] + Vector3(0.0, b["size"].y + 0.95, 0.0)
+	lbl.modulate = Color(1.0, 0.95, 0.74)
 	lbl.outline_size = 8
 	_city_root.add_child(lbl)
 
@@ -331,13 +352,29 @@ func _spawn_town_npc(npc: Dictionary, pos: Vector3) -> void:
 	sh.position = Vector3(0, 0.03, 0)
 	holder.add_child(sh)
 
+	# SPATIAL UI: Color-coded 3D Relationship Ring under NPC feet (Green=Ally, Gold=Neutral, Red=Hostile)
+	var ring := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.48
+	torus.outer_radius = 0.58
+	ring.mesh = torus
+	ring.position = Vector3(0, 0.04, 0)
+	var rmat := StandardMaterial3D.new()
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.albedo_color = _bond_ring_color(npc)
+	rmat.emission_enabled = true
+	rmat.emission = rmat.albedo_color
+	rmat.emission_energy_multiplier = 1.2
+	ring.material_override = rmat
+	holder.add_child(ring)
+
 	var lbl := Label3D.new()
 	lbl.text = str(npc["name"]).split(" ")[0]
 	lbl.font_size = 20
 	lbl.pixel_size = 0.0085
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.position = Vector3(0, 1.92, 0)
-	lbl.modulate = Color(0.65, 0.96, 0.80) if npc.get("role", "") == "FAMILY" else Color(0.86, 0.92, 1.0)
+	lbl.modulate = _bond_ring_color(npc).lightened(0.35)
 	lbl.outline_size = 6
 	holder.add_child(lbl)
 
@@ -347,7 +384,28 @@ func _spawn_town_npc(npc: Dictionary, pos: Vector3) -> void:
 		"name": str(npc["name"]),
 		"pos": pos,
 		"sprite": sp,
+		"ring_mat": rmat,
 	})
+
+
+func _bond_ring_color(npc: Dictionary) -> Color:
+	var bond: int = SocialEngine.get_overall_bond(npc)
+	if bond >= 30:
+		return UIFactory.COL_GREEN
+	if bond >= 0:
+		return UIFactory.COL_GOLD
+	return UIFactory.COL_RED
+
+
+func _update_npc_rings() -> void:
+	for it: Dictionary in _interactables:
+		if it["type"] == "npc" and it.has("ring_mat"):
+			var npc: Dictionary = GameState.get_npc(str(it["id"]))
+			if not npc.is_empty():
+				var col: Color = _bond_ring_color(npc)
+				var mat: StandardMaterial3D = it["ring_mat"]
+				mat.albedo_color = col
+				mat.emission = col
 
 
 func _apply_time_of_day_lighting() -> void:
@@ -359,28 +417,28 @@ func _apply_time_of_day_lighting() -> void:
 	var slot: int = GameState.time_slot
 
 	match slot:
-		0: # Morning
+		0:
 			env.background_color = Color(0.50, 0.72, 0.95).lerp(tint, 0.25)
 			env.ambient_light_color = Color(0.74, 0.78, 0.84) * tint
 			env.ambient_light_energy = 0.82
 			_dir_light.light_color = Color(1.0, 0.95, 0.82)
 			_dir_light.light_energy = 1.30
 			_dir_light.rotation_degrees = Vector3(-38.0, 42.0, 0.0)
-		1: # Afternoon
+		1:
 			env.background_color = Color(0.38, 0.64, 0.92).lerp(tint, 0.20)
 			env.ambient_light_color = Color(0.78, 0.82, 0.86) * tint
 			env.ambient_light_energy = 0.88
 			_dir_light.light_color = Color(1.0, 0.98, 0.90)
 			_dir_light.light_energy = 1.45
 			_dir_light.rotation_degrees = Vector3(-62.0, 12.0, 0.0)
-		2: # Golden Evening Sunset
+		2:
 			env.background_color = Color(0.42, 0.24, 0.28).lerp(tint, 0.15)
 			env.ambient_light_color = Color(0.76, 0.50, 0.42)
 			env.ambient_light_energy = 0.72
 			_dir_light.light_color = Color(1.0, 0.62, 0.34)
 			_dir_light.light_energy = 1.15
 			_dir_light.rotation_degrees = Vector3(-24.0, -48.0, 0.0)
-		_: # HD-2D Atmospheric Night
+		_:
 			env.background_color = Color(0.04, 0.06, 0.13)
 			env.ambient_light_color = Color(0.20, 0.26, 0.42) * tint
 			env.ambient_light_energy = 0.58
@@ -392,7 +450,6 @@ func _apply_time_of_day_lighting() -> void:
 	for l: OmniLight3D in _street_lamps:
 		if is_instance_valid(l):
 			l.light_energy = lamp_energy
-	# Real visual consequence: Electricity cut shuts off apartment porch light!
 	if is_instance_valid(_home_lamp):
 		_home_lamp.light_energy = 0.0 if GameState.power_outage else (3.4 if slot >= 2 else 0.4)
 
@@ -411,8 +468,13 @@ func _apply_graphics_quality(q: int) -> void:
 
 
 func _build_hud() -> void:
+	# 1. Meta UI Layer (screen-edge status feedback)
+	_meta_overlay = MetaOverlay.new()
+	add_child(_meta_overlay)
+
+	# 2. Non-Diegetic HUD Layer
 	_hud_layer = CanvasLayer.new()
-	_hud_layer.layer = 15
+	_hud_layer.layer = 16
 	add_child(_hud_layer)
 
 	_modal_layer = CanvasLayer.new()
@@ -430,102 +492,133 @@ func _build_hud() -> void:
 	root_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_child(root_c)
 
-	# Top-left Status Card (Life Sim Bars + Date/City/Role)
+	var accent: Color = UIFactory.get_role_accent(GameState.role)
+
+	# Top-Left Gauges Card (Color-coded to active Role!)
 	var top_p := PanelContainer.new()
-	top_p.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.05, 0.08, 0.14, 0.88), UIFactory.COL_GOLD, 12, 10))
+	top_p.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.05, 0.08, 0.14, 0.90), accent, 14, 10))
 	top_p.offset_left = 0
 	top_p.offset_top = 0
-	top_p.offset_right = 510
-	top_p.offset_bottom = 128
+	top_p.offset_right = 470
+	top_p.offset_bottom = 116
 	root_c.add_child(top_p)
 
 	var tv := VBoxContainer.new()
 	tv.add_theme_constant_override("separation", 5)
 	top_p.add_child(tv)
 
-	_header_lbl = UIFactory.make_label("", 15, UIFactory.COL_GOLD)
-	tv.add_child(_header_lbl)
-	_cash_lbl = UIFactory.make_label("", 14, UIFactory.COL_TEXT)
+	var top_line := HBoxContainer.new()
+	top_line.add_theme_constant_override("separation", 8)
+	tv.add_child(top_line)
+	_role_badge_slot = HBoxContainer.new()
+	top_line.add_child(_role_badge_slot)
+	_role_badge_slot.add_child(UIFactory.make_role_badge(GameState.role))
+
+	_header_lbl = UIFactory.make_label("", 14, UIFactory.COL_TEXT)
+	_header_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_line.add_child(_header_lbl)
+
+	_cash_lbl = UIFactory.make_label("", 13, UIFactory.COL_GOLD)
 	tv.add_child(_cash_lbl)
 
 	var bars_row := HBoxContainer.new()
 	bars_row.add_theme_constant_override("separation", 8)
 	tv.add_child(bars_row)
-
 	_hunger_bar = _add_stat_chip(bars_row, "อิ่ม", Color(0.92, 0.56, 0.20))
 	_energy_bar = _add_stat_chip(bars_row, "แรง", UIFactory.COL_GREEN)
 	_hygiene_bar = _add_stat_chip(bars_row, "สะอาด", Color(0.24, 0.74, 0.92))
 	_morale_bar = _add_stat_chip(bars_row, "ใจ", UIFactory.COL_GOLD)
 
-	_bill_warn_lbl = UIFactory.make_label("", 13, Color(1.0, 0.45, 0.45))
-	_bill_warn_lbl.visible = false
-	tv.add_child(_bill_warn_lbl)
+	# Top-Right Action Bar (Adapts cleanly: Diegetic Smartphone on Mobile vs Workstation on PC!)
+	var tr_v := VBoxContainer.new()
+	tr_v.anchor_left = 1.0
+	tr_v.anchor_right = 1.0
+	tr_v.offset_left = -356
+	tr_v.offset_right = 0
+	tr_v.offset_top = 0
+	tr_v.offset_bottom = 132
+	tr_v.add_theme_constant_override("separation", 6)
+	root_c.add_child(tr_v)
 
-	# Top-right Quick Action Buttons (Phone/Management Hub + Match Day Shortcut)
-	var tr_box := HBoxContainer.new()
-	tr_box.anchor_left = 1.0
-	tr_box.anchor_right = 1.0
-	tr_box.offset_left = -360
-	tr_box.offset_right = 0
-	tr_box.offset_top = 0
-	tr_box.offset_bottom = 52
-	tr_box.add_theme_constant_override("separation", 8)
-	root_c.add_child(tr_box)
+	var tr_btns := HBoxContainer.new()
+	tr_btns.add_theme_constant_override("separation", 8)
+	tr_v.add_child(tr_btns)
 
-	var phone_btn := UIFactory.make_button("📱 มือถือ / ลีก / บอร์ด", UIFactory.COL_BLUE, 48, 15)
-	phone_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	phone_btn.pressed.connect(_open_phone_hub)
-	tr_box.add_child(phone_btn)
+	_hub_btn = UIFactory.make_button("📱 สมาร์ทโฟน", accent, 48, 15)
+	_hub_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hub_btn.pressed.connect(_open_phone_hub)
+	tr_btns.add_child(_hub_btn)
 
-	var match_btn := UIFactory.make_button("⚽ ลงแข่ง!", UIFactory.COL_GREEN, 48, 15)
-	match_btn.custom_minimum_size = Vector2(120, 48)
-	match_btn.pressed.connect(_open_stadium_modal)
-	tr_box.add_child(match_btn)
+	_match_btn = UIFactory.make_button("⚽ วันแข่ง!", UIFactory.COL_GREEN, 48, 15)
+	_match_btn.custom_minimum_size = Vector2(118, 48)
+	_match_btn.pressed.connect(_open_stadium_modal)
+	tr_btns.add_child(_match_btn)
 
-	# PC Extended Multi-Panel Right Live Dashboard (FM26 PC Style!)
+	# Persona-5-Style UX Next Objective Guide Card!
+	_objective_panel = PanelContainer.new()
+	_objective_panel.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.06, 0.09, 0.16, 0.88), UIFactory.COL_GOLD, 10, 8, false))
+	tr_v.add_child(_objective_panel)
+	_objective_lbl = UIFactory.make_label("", 13, Color.WHITE)
+	_objective_panel.add_child(_objective_lbl)
+
+	# PC Extended Only: Role-Specific Live Right Mini-Dashboard
 	_pc_side_panel = PanelContainer.new()
-	_pc_side_panel.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.05, 0.08, 0.14, 0.86), UIFactory.COL_BLUE, 12, 10))
+	_pc_side_panel.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.05, 0.08, 0.14, 0.88), accent, 12, 10))
 	_pc_side_panel.anchor_left = 1.0
 	_pc_side_panel.anchor_right = 1.0
-	_pc_side_panel.offset_left = -290
+	_pc_side_panel.offset_left = -300
 	_pc_side_panel.offset_right = 0
-	_pc_side_panel.offset_top = 62
-	_pc_side_panel.offset_bottom = 278
+	_pc_side_panel.offset_top = 142
+	_pc_side_panel.offset_bottom = 336
 	root_c.add_child(_pc_side_panel)
 	_pc_side_lbl = UIFactory.make_label("", 13, UIFactory.COL_TEXT)
 	_pc_side_panel.add_child(_pc_side_lbl)
-	_refresh_pc_side_panel()
 
-	# Bottom-center Context Interact Button (clickable directly on both PC and Mobile!)
-	_prompt_btn = UIFactory.make_button("", UIFactory.COL_GOLD.darkened(0.15), 50, 17)
+	# Bottom-Left PC Key Hints Strip (PC Only — Hidden on Mobile APK!)
+	_pc_hint_bar = PanelContainer.new()
+	_pc_hint_bar.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.04, 0.06, 0.11, 0.80), Color(0.24, 0.30, 0.42, 0.6), 8, 6, false))
+	_pc_hint_bar.anchor_left = 0.0
+	_pc_hint_bar.anchor_top = 1.0
+	_pc_hint_bar.anchor_bottom = 1.0
+	_pc_hint_bar.offset_left = 0
+	_pc_hint_bar.offset_top = -38
+	_pc_hint_bar.offset_right = 420
+	_pc_hint_bar.offset_bottom = 0
+	_pc_hint_bar.add_child(UIFactory.make_label("[WASD] เดิน  •  [Shift] วิ่ง  •  [E] โต้ตอบ  •  [Tab] ศูนย์จัดการ", 12, UIFactory.COL_MUTED))
+	root_c.add_child(_pc_hint_bar)
+
+	# Bottom-Center Spatial Context Action Pill (clickable directly!)
+	_prompt_btn = UIFactory.make_button("", UIFactory.COL_GOLD.darkened(0.12), 52, 16)
 	_prompt_btn.anchor_left = 0.5
 	_prompt_btn.anchor_right = 0.5
 	_prompt_btn.anchor_top = 1.0
 	_prompt_btn.anchor_bottom = 1.0
-	_prompt_btn.offset_left = -210
-	_prompt_btn.offset_right = 210
-	_prompt_btn.offset_top = -62
-	_prompt_btn.offset_bottom = -10
+	_prompt_btn.offset_left = -225
+	_prompt_btn.offset_right = 225
+	_prompt_btn.offset_top = -66
+	_prompt_btn.offset_bottom = -12
 	_prompt_btn.visible = false
 	_prompt_btn.pressed.connect(_trigger_nearest_interaction)
 	root_c.add_child(_prompt_btn)
 
-	# Toast Notification Banner
+	# Center Toast Notification
 	_toast_lbl = UIFactory.make_label("", 16, UIFactory.COL_GOLD, HORIZONTAL_ALIGNMENT_CENTER)
 	_toast_lbl.anchor_left = 0.5
 	_toast_lbl.anchor_right = 0.5
 	_toast_lbl.offset_left = -360
 	_toast_lbl.offset_right = 360
-	_toast_lbl.offset_top = 136
+	_toast_lbl.offset_top = 132
 	_toast_lbl.add_theme_constant_override("outline_size", 6)
 	_toast_lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.06, 0.10))
 	_toast_lbl.visible = false
 	root_c.add_child(_toast_lbl)
 
-	# Mobile Touch Joystick + Interact/Sprint Buttons
+	# Mobile Touch Controls (auto-hides on PC!)
 	_touch_ui = TouchControlsOverlay.new()
 	_touch_ui.control_mode = "town"
 	add_child(_touch_ui)
+
+	_refresh_platform_hud()
 
 
 func _add_stat_chip(parent: HBoxContainer, label_s: String, col: Color) -> ProgressBar:
@@ -533,24 +626,42 @@ func _add_stat_chip(parent: HBoxContainer, label_s: String, col: Color) -> Progr
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v.add_theme_constant_override("separation", 2)
 	parent.add_child(v)
-	v.add_child(UIFactory.make_label(label_s, 12, UIFactory.COL_MUTED))
-	var pb := UIFactory.make_bar(80.0, 100.0, col, 12)
+	v.add_child(UIFactory.make_label(label_s, 11, UIFactory.COL_MUTED))
+	var pb := UIFactory.make_bar(80.0, 100.0, col, 11)
 	v.add_child(pb)
 	return pb
+
+
+func _refresh_platform_hud() -> void:
+	var is_pc: bool = EditionConfig.is_pc_extended()
+	if _hub_btn:
+		_hub_btn.text = "💻 สถานีทำงาน [Tab]" if is_pc else "📱 สมาร์ทโฟน"
+	if _pc_side_panel:
+		_pc_side_panel.visible = is_pc
+	if _pc_hint_bar:
+		_pc_hint_bar.visible = is_pc and not EditionConfig.should_show_touch_controls()
+	_refresh_pc_side_panel()
 
 
 func _refresh_hud() -> void:
 	var club: Dictionary = GameState.get_current_club()
 	var city: Dictionary = GameState.get_current_city()
+	if _role_badge_slot:
+		for ch in _role_badge_slot.get_children():
+			ch.queue_free()
+		_role_badge_slot.add_child(UIFactory.make_role_badge(GameState.role))
+
 	if _header_lbl:
-		_header_lbl.text = "%s (%s) • เมือง%s • ส.%d %s %s" % [
-			club.get("name", "-"), GameState.get_role_label(), city["name"],
-			GameState.week, GameState.get_day_label(), GameState.get_time_label()
+		_header_lbl.text = "%s • เมือง%s • ส.%d %s %s" % [
+			club.get("name", "-"), city["name"], GameState.week, GameState.get_day_label(), GameState.get_time_label()
 		]
 	if _cash_lbl:
-		_cash_lbl.text = "เงินส่วนตัว: %d บาท | งบสโมสร: %d | ดิวิชั่น %d | อายุ %d ปี | ของฝาก: %d ชิ้น" % [
-			GameState.personal_cash, int(club.get("club_cash", 0)), int(club.get("division", 6)), GameState.age, GameState.gift_inventory.size()
-		]
+		# Strictly separate wallets: Player sees personal cash & bills; Coach/Board also see Club Cash!
+		var c_txt: String = "เงินส่วนตัว: %d บ. | บิลค้าง: %d บ. | ของฝาก: %d ชิ้น" % [GameState.personal_cash, GameState.unpaid_bills, GameState.gift_inventory.size()]
+		if GameState.role != "player":
+			c_txt = "ส่วนตัว: %d บ. | งบสโมสร: %d บ. | บิลค้าง: %d บ." % [GameState.personal_cash, int(club.get("club_cash", 0)), GameState.unpaid_bills]
+		_cash_lbl.text = c_txt
+
 	if _hunger_bar:
 		_hunger_bar.value = GameState.hunger
 	if _energy_bar:
@@ -559,24 +670,25 @@ func _refresh_hud() -> void:
 		_hygiene_bar.value = GameState.hygiene
 	if _morale_bar:
 		_morale_bar.value = GameState.morale
-	if _bill_warn_lbl:
-		if GameState.power_outage or GameState.water_outage:
-			_bill_warn_lbl.text = "⚠️ โดนตัดน้ำ-ตัดไฟ! ค้างบิล %d บาท — กดปุ่มมือถือเพื่อชำระด่วน" % GameState.unpaid_bills
-			_bill_warn_lbl.visible = true
-		elif GameState.unpaid_bills > 0:
-			_bill_warn_lbl.text = "บิลสัปดาห์นี้ค้างชำระ: %d บาท (จ่ายได้ที่บ้านหรือในมือถือ)" % GameState.unpaid_bills
-			_bill_warn_lbl.visible = true
-		else:
-			_bill_warn_lbl.visible = false
+
+	# Update Persona-5-style Next Objective Guide
+	var obj: Dictionary = RoleSystem.get_next_objective(GameState)
+	if _objective_lbl and _objective_panel:
+		var urg: String = str(obj["urgency"])
+		var b_col: Color = UIFactory.COL_RED if urg == "danger" else (UIFactory.COL_AMBER if urg == "warn" else (UIFactory.COL_GREEN if urg == "good" else UIFactory.get_role_accent(GameState.role)))
+		_objective_panel.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.06, 0.09, 0.16, 0.90), b_col, 10, 8, false))
+		_objective_lbl.text = "▶ ภารกิจแนะนำ:\n" + str(obj["text"])
+
+	# Update Meta UI Vignette
+	if _meta_overlay:
+		_meta_overlay.set_vital_state(GameState.hunger, GameState.energy, GameState.power_outage)
+
 	_apply_time_of_day_lighting()
 	_refresh_pc_side_panel()
 
 
 func _refresh_pc_side_panel() -> void:
-	if not _pc_side_panel or not _pc_side_lbl:
-		return
-	_pc_side_panel.visible = EditionConfig.has_multi_panel_hud()
-	if not _pc_side_panel.visible:
+	if not _pc_side_panel or not _pc_side_lbl or not _pc_side_panel.visible:
 		return
 	var club: Dictionary = GameState.get_current_club()
 	var fix: Dictionary = GameState.get_current_fixture()
@@ -584,11 +696,35 @@ func _refresh_pc_side_panel() -> void:
 	if not fix.is_empty() and GameState.clubs_by_id.has(fix["opponent_id"]):
 		opp_name = str(GameState.clubs_by_id[fix["opponent_id"]]["name"])
 	var latest: String = GameState.news_feed[0] if not GameState.news_feed.is_empty() else "-"
-	_pc_side_lbl.text = "[PC Dashboard — FM Mode]\nนัดถัดไป: พบ %s (%s)\nคะแนนลีก: %d แต้ม (แข่ง %d)\nฟิต: %d | ยิง: %d | จ่าย: %d | วิ่ง: %d\n\nข่าวล่าสุด:\n%s" % [
+
+	var role_lines: String = ""
+	match GameState.role:
+		"coach":
+			role_lines = "แผน: %s (%s)\nพลังทีม: %d (รุก %d / รับ %d)\nงบซื้อตัว: %d บ." % [
+				TacticsEngine.FORMATIONS[int(GameState.tactics["formation"])],
+				TacticsEngine.MENTALITIES[int(GameState.tactics["mentality"])],
+				int(club.get("strength", 55)), int(club.get("attack", 55)), int(club.get("defense", 55)),
+				int(club.get("club_cash", 0))
+			]
+		"board":
+			role_lines = "คลังสโมสร: %d บ. (หนี้ %d)\nสนาม Lv.%d | ศรัทธาแฟนบอล %d%%\nค่าเหนื่อยรวม: -%d/ส." % [
+				int(club.get("club_cash", 0)), int(club.get("debt", 0)),
+				int(club.get("stadium_level", 1)), int(club.get("fan_loyalty", 50)),
+				int(club.get("weekly_wage_bill", 1500))
+			]
+		_:
+			var coach: Dictionary = GameState.get_npc("npc_coach")
+			var sel: String = SocialEngine.compute_coach_selection(coach, GameState.fitness, GameState.morale) if not coach.is_empty() else "STARTER"
+			role_lines = "สถานะตัวจริง: %s\nวิ่ง %d | ยิง %d | จ่าย %d | ฟิต %d%%\nยิงรวมอาชีพ: %d ประตู" % [
+				"ตัวจริง" if sel == "STARTER" else "สำรอง!",
+				GameState.pace, GameState.shooting, GameState.passing, GameState.fitness, GameState.career_goals
+			]
+
+	_pc_side_lbl.text = "[PC Dashboard — %s]\nนัดถัดไป: พบ %s (%s)\nอันดับลีก D%d: %d แต้ม (%d นัด)\n%s\n\nข่าวล่าสุด: %s" % [
+		RoleSystem.get_role_profile(GameState.role)["badge"],
 		opp_name, "เหย้า" if bool(fix.get("is_home", true)) else "เยือน",
-		int(club.get("pts", 0)), int(club.get("played", 0)),
-		GameState.fitness, GameState.shooting, GameState.passing, GameState.pace,
-		latest
+		int(club.get("division", 6)), int(club.get("pts", 0)), int(club.get("played", 0)),
+		role_lines, latest
 	]
 
 
@@ -613,7 +749,6 @@ func _physics_process(delta: float) -> void:
 		_open_phone_hub()
 		return
 
-	# Shared movement input (Android TouchJoystick + PC Keyboard WASD + Gamepad)
 	var mv: Vector2 = Input.get_vector(&"move_left", &"move_right", &"move_up", &"move_down")
 	var sprinting: bool = Input.is_action_pressed(&"action_sprint")
 	var spd: float = 7.4 if sprinting else 5.0
@@ -630,6 +765,9 @@ func _physics_process(delta: float) -> void:
 	else:
 		_player_sprite.frame = 0
 
+	# Update 3D Spatial Waypoint Arrow toward Next Objective
+	_update_spatial_waypoint()
+
 	# Smooth HD-2D camera follow
 	var cam_target := Vector3(clampf(_player.position.x * 0.65, -8.5, 8.5), 10.2, _player.position.z + 11.8)
 	_camera.position = _camera.position.lerp(cam_target, clampf(delta * 5.0, 0.0, 1.0))
@@ -645,8 +783,9 @@ func _physics_process(delta: float) -> void:
 
 	_nearest_interactable = best
 	if not best.is_empty():
-		var action_lbl: String = ("คุยกับ " if best["type"] == "npc" else "เข้า ") + str(best["name"])
-		_prompt_btn.text = "[E / แตะ] " + action_lbl
+		var verb: String = "คุยกับ " if best["type"] == "npc" else "เข้า "
+		var prefix: String = "[E] " if EditionConfig.is_pc_extended() else "แตะเพื่อ "
+		_prompt_btn.text = prefix + verb + str(best["name"])
 		_prompt_btn.visible = true
 		if _touch_ui:
 			_touch_ui.set_interact_label("คุย!" if best["type"] == "npc" else "เข้า!", true)
@@ -656,6 +795,29 @@ func _physics_process(delta: float) -> void:
 		_prompt_btn.visible = false
 		if _touch_ui:
 			_touch_ui.set_interact_label("โต้ตอบ", false)
+
+
+func _update_spatial_waypoint() -> void:
+	if not is_instance_valid(_waypoint_arrow):
+		return
+	var obj: Dictionary = RoleSystem.get_next_objective(GameState)
+	var target_id: String = str(obj.get("target_zone", ""))
+	if target_id == "":
+		_waypoint_arrow.visible = false
+		return
+	for it: Dictionary in _interactables:
+		if str(it["id"]) == target_id:
+			var diff: Vector3 = it["pos"] - _player.position
+			diff.y = 0.0
+			if diff.length() < 2.2:
+				_waypoint_arrow.visible = false
+				return
+			_waypoint_arrow.visible = true
+			var dir: Vector3 = diff.normalized()
+			_waypoint_arrow.position = dir * 1.15 + Vector3(0, 0.12, 0)
+			_waypoint_arrow.rotation = Vector3(PI * 0.5, atan2(dir.x, dir.z), 0.0)
+			return
+	_waypoint_arrow.visible = false
 
 
 func _trigger_nearest_interaction() -> void:
@@ -697,6 +859,7 @@ func _close_modal() -> void:
 
 
 func _make_modal_card(title: String, min_w: int = 580) -> Dictionary:
+	var accent: Color = UIFactory.get_role_accent(GameState.role)
 	var root := ColorRect.new()
 	root.color = Color(0.02, 0.03, 0.07, 0.78)
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -706,7 +869,7 @@ func _make_modal_card(title: String, min_w: int = 580) -> Dictionary:
 
 	var card := PanelContainer.new()
 	card.custom_minimum_size = Vector2(min_w, 340)
-	card.add_theme_stylebox_override("panel", UIFactory.make_panel_style(UIFactory.COL_BG, UIFactory.COL_GOLD, 16, 18))
+	card.add_theme_stylebox_override("panel", UIFactory.make_panel_style(UIFactory.COL_BG, accent, 16, 18))
 	center.add_child(card)
 
 	var v := VBoxContainer.new()
@@ -715,11 +878,11 @@ func _make_modal_card(title: String, min_w: int = 580) -> Dictionary:
 
 	var top := HBoxContainer.new()
 	v.add_child(top)
-	var tl := UIFactory.make_label(title, 20, UIFactory.COL_GOLD)
+	var tl := UIFactory.make_label(title, 19, UIFactory.COL_GOLD)
 	tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(tl)
-	var xbtn := UIFactory.make_button("ปิด ✕", UIFactory.COL_RED, 38, 15)
-	xbtn.custom_minimum_size = Vector2(84, 38)
+	var xbtn := UIFactory.make_button("ปิด ✕", UIFactory.COL_RED, 40, 15)
+	xbtn.custom_minimum_size = Vector2(88, 40)
 	xbtn.pressed.connect(_close_modal)
 	top.add_child(xbtn)
 
@@ -737,6 +900,7 @@ func _make_modal_card(title: String, min_w: int = 580) -> Dictionary:
 	scroll.add_child(body)
 
 	_set_modal(root)
+	UIFactory.animate_enter(card)
 	return {"root": root, "body": body, "msg": msg_lbl}
 
 
@@ -749,18 +913,18 @@ func _open_phone_hub() -> void:
 
 
 func _open_home_modal() -> void:
-	var ui: Dictionary = _make_modal_card("🏠 ที่พักของคุณ — " + WorldData.HOUSING_TIERS[GameState.housing_index]["name"])
+	var ui: Dictionary = _make_modal_card("🏠 ที่พักส่วนตัว — " + WorldData.HOUSING_TIERS[GameState.housing_index]["name"])
 	var body: VBoxContainer = ui["body"]
 	var msg: Label = ui["msg"]
 
-	var status_s: String = "พลังงาน: %d | อิ่ม: %d | สะอาด: %d | บิลค้างจ่าย: %d บาท" % [GameState.energy, GameState.hunger, GameState.hygiene, GameState.unpaid_bills]
+	var status_s: String = "พลังงาน: %d | อิ่ม: %d | สะอาด: %d | บิลส่วนตัวค้างจ่าย: %d บาท" % [GameState.energy, GameState.hunger, GameState.hygiene, GameState.unpaid_bills]
 	if GameState.power_outage:
-		status_s += "\n⚠️ ไฟดับเพราะค้างค่าไฟ! นอนหลับจะฟื้นแรงน้อยลง 45%"
+		status_s += "\n⚠️ ไฟดับเพราะค้างค่าไฟ! นอนหลับฟื้นแรงน้อยลง 45%"
 	if GameState.water_outage:
 		status_s += "\n⚠️ น้ำไม่ไหลเพราะค้างค่าน้ำ! อาบน้ำไม่ได้จนกว่าจะจ่ายบิล"
 	body.add_child(UIFactory.make_label(status_s, 15, UIFactory.COL_TEXT))
 
-	var b_sleep := UIFactory.make_button("🛏️ เข้านอน (ข้ามไปเช้าวันถัดไป + ฟื้นพลังงาน)", UIFactory.COL_BLUE, 50, 16)
+	var b_sleep := UIFactory.make_button("🛏️ เข้านอน (ขึ้นวันใหม่ + ฟื้นพลังงาน)", UIFactory.COL_BLUE, 50, 16)
 	b_sleep.pressed.connect(func() -> void:
 		var r: Dictionary = GameState.do_sleep()
 		_close_modal()
@@ -768,7 +932,7 @@ func _open_home_modal() -> void:
 	)
 	body.add_child(b_sleep)
 
-	var b_shower := UIFactory.make_button("🚿 อาบน้ำทำความสะอาด (+55 ความสะอาด)", Color(0.18, 0.62, 0.78), 48, 16)
+	var b_shower := UIFactory.make_button("🚿 อาบน้ำ (+55 ความสะอาด)", Color(0.18, 0.62, 0.78), 48, 16)
 	b_shower.pressed.connect(func() -> void:
 		var r: Dictionary = GameState.do_shower()
 		msg.text = str(r["message"])
@@ -776,7 +940,7 @@ func _open_home_modal() -> void:
 	)
 	body.add_child(b_shower)
 
-	var b_cook := UIFactory.make_button("🍳 ทำกับข้าวกินเองประหยัด (-35 บาท, +42 อิ่ม)", UIFactory.COL_GREEN, 48, 16)
+	var b_cook := UIFactory.make_button("🍳 ทำกับข้าวกินเอง (-35 บาท, +42 อิ่ม)", UIFactory.COL_GREEN, 48, 16)
 	b_cook.pressed.connect(func() -> void:
 		var r: Dictionary = GameState.do_cook_home()
 		msg.text = str(r["message"])
@@ -785,7 +949,7 @@ func _open_home_modal() -> void:
 	body.add_child(b_cook)
 
 	if GameState.unpaid_bills > 0:
-		var b_pay := UIFactory.make_button("💡 จ่ายบิลค้างชำระทั้งหมด (%d บาท)" % GameState.unpaid_bills, UIFactory.COL_GOLD.darkened(0.2), 48, 16)
+		var b_pay := UIFactory.make_button("💡 จ่ายบิลส่วนตัวทั้งหมด (%d บาท)" % GameState.unpaid_bills, UIFactory.COL_GOLD.darkened(0.2), 48, 16)
 		b_pay.pressed.connect(func() -> void:
 			var r: Dictionary = GameState.pay_all_bills()
 			msg.text = str(r["message"])
@@ -798,12 +962,14 @@ func _open_home_modal() -> void:
 
 func _open_shop_modal() -> void:
 	var city: Dictionary = GameState.get_current_city()
-	var ui: Dictionary = _make_modal_card("🛒 ร้านค้าเมือง%s (เงินสด: %d บาท)" % [city["name"], GameState.personal_cash], 640)
+	var ui: Dictionary = _make_modal_card("🛒 ร้านค้าเมือง%s (เงินส่วนตัว: %d บาท)" % [city["name"], GameState.personal_cash], 640)
 	var body: VBoxContainer = ui["body"]
 	var msg: Label = ui["msg"]
 
-	body.add_child(UIFactory.make_label("อาหาร & อุปกรณ์ส่วนตัว (ราคาปรับตามค่าครองชีพเมือง x%.2f)" % float(city["food_mult"]), 16, UIFactory.COL_GOLD))
+	body.add_child(UIFactory.make_label("อาหาร & อุปกรณ์ (ค่าครองชีพเมือง x%.2f)" % float(city["food_mult"]), 15, UIFactory.COL_GOLD))
 	for item: Dictionary in WorldData.get_shop_consumables():
+		if str(item.get("type", "")) == "equipment" and GameState.role != "player":
+			continue # Boots stat upgrades belong strictly to Player mode!
 		var price: int = int(round(float(item["price"]) * float(city["food_mult"])))
 		var b := UIFactory.make_button("%s — %d บาท" % [item["name"], price], UIFactory.COL_GREEN, 44, 15)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -814,13 +980,13 @@ func _open_shop_modal() -> void:
 		)
 		body.add_child(b)
 
-	body.add_child(UIFactory.make_label("ของฝาก / ของขวัญ 12 ชนิด (แต่ละคนในเมืองชอบ-เกลียดไม่เหมือนกัน!)", 16, UIFactory.COL_GOLD))
+	body.add_child(UIFactory.make_label("🎁 ของขวัญ / ของฝาก 12 ชนิด (แต่ละคนในเมืองชอบ-เกลียดไม่เหมือนกัน!)", 15, UIFactory.COL_GOLD))
 	for gift: Dictionary in WorldData.get_gifts():
 		var b := UIFactory.make_button("🎁 %s (%d บาท) — %s" % [gift["name"], int(gift["price"]), gift["desc"]], UIFactory.COL_BLUE, 44, 14)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.pressed.connect(func() -> void:
 			var r: Dictionary = GameState.buy_gift(gift)
-			msg.text = "%s (เงินเหลือ %d บาท | ในกระเป๋า %d ชิ้น)" % [str(r["message"]), GameState.personal_cash, GameState.gift_inventory.size()]
+			msg.text = "%s (ในกระเป๋า %d ชิ้น)" % [str(r["message"]), GameState.gift_inventory.size()]
 			msg.visible = true
 		)
 		body.add_child(b)
@@ -828,15 +994,34 @@ func _open_shop_modal() -> void:
 
 func _open_side_job_modal() -> void:
 	var city: Dictionary = GameState.get_current_city()
+	# Strictly Role-Specific! Board pitches club sponsors; Player/Coach work side job!
+	if GameState.role == "board":
+		var ui_b: Dictionary = _make_modal_card("🏛️ สมาคมธุรกิจเมือง" + str(city["name"]) + " (โหมดบอร์ดบริหาร)")
+		var body_b: VBoxContainer = ui_b["body"]
+		var msg_b: Label = ui_b["msg"]
+		var club: Dictionary = GameState.get_current_club()
+		var est: int = 900 + int(club.get("stadium_level", 1)) * 320
+		body_b.add_child(UIFactory.make_label("เข้าพบนักธุรกิจในเมือง%s เพื่อปิดดีลสปอนเซอร์รายสัปดาห์\n• รายได้เข้าสโมสร: +%d บาท\n• เบี้ยเลี้ยงส่วนตัว: +260 บาท\n• ใช้พลังงาน -20, หิว -12, ข้ามเวลา 1 ช่วง" % [city["name"], est], 15, UIFactory.COL_TEXT))
+		var pitch_b := UIFactory.make_button("🤝 เจรจาดีลสปอนเซอร์ (+%d เข้าสโมสร)" % est, UIFactory.COL_AMBER, 52, 17)
+		pitch_b.pressed.connect(func() -> void:
+			var r: Dictionary = GameState.do_board_sponsor_pitch()
+			if bool(r["ok"]):
+				_close_modal()
+				_show_toast(str(r["message"]), "good")
+			else:
+				msg_b.text = str(r["message"])
+				msg_b.visible = true
+		)
+		body_b.add_child(pitch_b)
+		return
+
 	var ui: Dictionary = _make_modal_card("💼 งานเสริมประจำเมือง" + str(city["name"]))
 	var body: VBoxContainer = ui["body"]
 	var msg: Label = ui["msg"]
-
-	body.add_child(UIFactory.make_label("งาน: %s\nค่าตอบแทน: +%d บาทเงินสด\nใช้พลังงาน -22 | หิว -14 | ความสะอาด -15 | ข้ามเวลา 1 ช่วง" % [
+	body.add_child(UIFactory.make_label("งาน: %s\nค่าตอบแทนเข้ากระเป๋าส่วนตัว: +%d บาท\nใช้พลังงาน -22 | หิว -14 | ความสะอาด -15 | ข้ามเวลา 1 ช่วง" % [
 		city["side_job_name"], int(city["side_job_pay"])
-	], 16, UIFactory.COL_TEXT))
-
-	var work_b := UIFactory.make_button("เริ่มทำงานเสริม (+%d บาท)" % int(city["side_job_pay"]), UIFactory.COL_GOLD.darkened(0.18), 52, 18)
+	], 15, UIFactory.COL_TEXT))
+	var work_b := UIFactory.make_button("เริ่มทำงานเสริม (+%d บาท)" % int(city["side_job_pay"]), UIFactory.COL_GOLD.darkened(0.18), 52, 17)
 	work_b.pressed.connect(func() -> void:
 		var r: Dictionary = GameState.do_side_job()
 		if bool(r["ok"]):
@@ -850,22 +1035,73 @@ func _open_side_job_modal() -> void:
 
 
 func _open_training_modal() -> void:
-	var ui: Dictionary = _make_modal_card("🏋️ สนามซ้อมสโมสร (เพิ่มทักษะ & ความประทับใจโค้ช)")
+	# Strictly Role-Specific Training Ground!
+	if GameState.role == "coach":
+		var ui_c: Dictionary = _make_modal_card("📋 สนามซ้อมทีม — คุมซ้อมในฐานะโค้ช")
+		var body_c: VBoxContainer = ui_c["body"]
+		var msg_c: Label = ui_c["msg"]
+		var club: Dictionary = GameState.get_current_club()
+		body_c.add_child(UIFactory.make_label("พลังทีมปัจจุบัน: รวม %d | เกมรุก %d | เกมรับ %d\nเลือกโปรแกรมซ้อมให้ลูกทีมวันนี้ (พลังงานคุณ -18, ข้ามเวลา 1 ช่วง):" % [
+			int(club["strength"]), int(club["attack"]), int(club["defense"])
+		], 15, UIFactory.COL_TEXT))
+		var c_drills: Array[Dictionary] = [
+			{"k": "attack", "label": "⚔️ ติวเข้มเกมรุกและจบสกอร์ (Attack +2, พลังทีม +1)"},
+			{"k": "defense", "label": "🛡️ ติวเข้มเกมรับและยืนโซน (Defense +2, พลังทีม +1)"},
+			{"k": "teamwork", "label": "🤝 ซ้อมจูนทีมเวิร์ก (+ขวัญกำลังใจ & Trust ลูกทีมทุกคน)"},
+		]
+		for d: Dictionary in c_drills:
+			var b := UIFactory.make_button(str(d["label"]), UIFactory.COL_BLUE, 48, 15)
+			b.pressed.connect(func() -> void:
+				var r: Dictionary = GameState.do_team_training(str(d["k"]))
+				if bool(r["ok"]):
+					_close_modal()
+					_show_toast(str(r["message"]), "good")
+				else:
+					msg_c.text = str(r["message"])
+					msg_c.visible = true
+			)
+			body_c.add_child(b)
+		return
+
+	if GameState.role == "board":
+		var ui_b: Dictionary = _make_modal_card("🏛️ ตรวจศูนย์ฝึกสโมสร (โหมดบอร์ดบริหาร)")
+		var body_b: VBoxContainer = ui_b["body"]
+		var msg_b: Label = ui_b["msg"]
+		var club: Dictionary = GameState.get_current_club()
+		body_b.add_child(UIFactory.make_label("ในฐานะบอร์ดบริหาร คุณไม่ได้ลงไปฝึกซ้อมเอง แต่สามารถอนุมัติงบพัฒนาศูนย์ฝึกและอัดฉีดทีมได้!\n• ระดับสนาม & ศูนย์ฝึกปัจจุบัน: Lv.%d/6\n• งบสโมสรคงเหลือ: %d บาท" % [
+			int(club["stadium_level"]), int(club["club_cash"])
+		], 15, UIFactory.COL_TEXT))
+		var up_b := UIFactory.make_button("🏟️ อนุมัติงบอัปเกรดศูนย์ฝึก & สนาม (-%d)" % (3500 * int(club["stadium_level"])), UIFactory.COL_GREEN, 48, 15)
+		up_b.pressed.connect(func() -> void:
+			var r: Dictionary = GameState.upgrade_stadium()
+			msg_b.text = str(r["message"])
+			msg_b.visible = true
+		)
+		body_b.add_child(up_b)
+		var bon_b := UIFactory.make_button("🔥 อัดฉีดโบนัสให้โค้ชและนักเตะ (-1,000)", UIFactory.COL_AMBER, 48, 15)
+		bon_b.pressed.connect(func() -> void:
+			var r: Dictionary = GameState.pay_team_bonus()
+			msg_b.text = str(r["message"])
+			msg_b.visible = true
+		)
+		body_b.add_child(bon_b)
+		return
+
+	# Player Mode: Personal Skill Drills
+	var ui: Dictionary = _make_modal_card("🏋️ สนามซ้อมสโมสร — ฝึกทักษะส่วนตัว (โหมดนักเตะ)")
 	var body: VBoxContainer = ui["body"]
 	var msg: Label = ui["msg"]
-
-	body.add_child(UIFactory.make_label("ค่าพลังปัจจุบัน: วิ่ง %d | ยิง %d | จ่าย %d | อึด %d | รับ %d | ความฟิต %d\nซ้อม 1 รอบ: พลังงาน -20, หิว -16, สะอาด -22, ข้ามเวลา 1 ช่วง" % [
+	body.add_child(UIFactory.make_label("ค่าพลังของคุณ: วิ่ง %d | ยิง %d | จ่าย %d | อึด %d | รับ %d | ความฟิต %d%%\nซ้อม 1 รอบ: พลังงาน -20, หิว -16, สะอาด -22, โค้ชเคารพ +5" % [
 		GameState.pace, GameState.shooting, GameState.passing, GameState.stamina_stat, GameState.defending, GameState.fitness
 	], 15, UIFactory.COL_TEXT))
-
 	var drills: Array[Dictionary] = [
-		{"k": "pace", "name": "ซ้อมสปรินต์ความเร็ว (สปีด +1)"},
-		{"k": "shooting", "name": "ซ้อมจบสกอร์หน้าประตู (ยิง +1)"},
-		{"k": "passing", "name": "ซ้อมจ่ายบอลทะลุช่อง (จ่าย +1)"},
-		{"k": "stamina", "name": "ซ้อมฟิตเนส & เกมรับ (อึด & รับ +1)"},
+		{"k": "pace", "name": "⚡ ซ้อมสปรินต์ความเร็ว (สปีด +1)"},
+		{"k": "shooting", "name": "🎯 ซ้อมจบสกอร์หน้าประตู (ยิง +1)"},
+		{"k": "passing", "name": "📐 ซ้อมจ่ายบอลทะลุช่อง (จ่าย +1)"},
+		{"k": "stamina", "name": "💪 ซ้อมฟิตเนส & เกมรับ (อึด & รับ +1)"},
 	]
 	for d: Dictionary in drills:
-		var b := UIFactory.make_button(str(d["name"]), UIFactory.COL_GREEN, 48, 16)
+		var b := UIFactory.make_button(str(d["name"]), UIFactory.COL_GREEN, 48, 15)
 		b.pressed.connect(func() -> void:
 			var r: Dictionary = GameState.do_train(str(d["k"]))
 			if bool(r["ok"]):
@@ -880,31 +1116,38 @@ func _open_training_modal() -> void:
 
 func _open_stadium_modal() -> void:
 	var fix: Dictionary = GameState.get_current_fixture()
-	var ui: Dictionary = _make_modal_card("🏟️ สนามแข่งขัน — โปรแกรมลีกสัปดาห์ที่ %d" % GameState.week)
+	var prof: Dictionary = RoleSystem.get_role_profile(GameState.role)
+	var ui: Dictionary = _make_modal_card("🏟️ วันแข่งขันสัปดาห์ที่ %d — [%s]" % [GameState.week, prof["title"]])
 	var body: VBoxContainer = ui["body"]
 
 	if GameState.match_played_this_week:
-		body.add_child(UIFactory.make_label("สัปดาห์นี้แข่งขันเสร็จเรียบร้อยแล้ว! กลับห้องนอนเพื่อขึ้นสัปดาห์ใหม่และรับบิล/ค่าเหนื่อย", 16, UIFactory.COL_GOLD))
+		body.add_child(UIFactory.make_label("สัปดาห์นี้แข่งเสร็จแล้ว! กลับห้องเช่าเข้านอนเพื่อขึ้นสัปดาห์ใหม่และรับค่าเหนื่อย/บิล", 16, UIFactory.COL_GOLD))
 		return
-
 	if fix.is_empty():
 		body.add_child(UIFactory.make_label("ไม่พบโปรแกรมแข่งขัน", 16, UIFactory.COL_RED))
 		return
 
 	var home: Dictionary = GameState.clubs_by_id[fix["home_id"]]
 	var away: Dictionary = GameState.clubs_by_id[fix["away_id"]]
-	var coach: Dictionary = GameState.get_npc("npc_coach")
-	var sel: String = SocialEngine.compute_coach_selection(coach, GameState.fitness, GameState.morale) if (GameState.role == "player" and not coach.is_empty()) else "STARTER"
-	var sel_txt: String = "ตัวจริง 11 คนแรก!" if sel == "STARTER" else ("ตัวสำรอง (ความสัมพันธ์โค้ช/ความฟิตต่ำ!)" if sel == "BENCH_SUB" else "เสี่ยงโดนดรอป/ขายทิ้ง!")
+	var role_note: String = ""
+	match GameState.role:
+		"coach":
+			role_note = "บทบาทวันแข่ง: คุมแท็กติกข้างสนาม 2.5D (สั่งบุก/รับ/กระตุ้นทีมแบบเรียลไทม์)"
+		"board":
+			role_note = "บทบาทวันแข่ง: ชมจากห้อง VIP ดูรายได้ตั๋ว และตัดสินใจอัดฉีด/กดดันโค้ชหลังจบเกม"
+		_:
+			var coach: Dictionary = GameState.get_npc("npc_coach")
+			var sel: String = SocialEngine.compute_coach_selection(coach, GameState.fitness, GameState.morale) if not coach.is_empty() else "STARTER"
+			role_note = "สถานะจากโค้ช: %s" % ("ได้ลงตัวจริง 11 คนแรก!" if sel == "STARTER" else "โดนจับนั่งสำรอง (ลงนาที 60')!")
 
-	body.add_child(UIFactory.make_label("%s (พลัง %d)  VS  %s (พลัง %d)\nบทบาท: %s | สถานะลงสนาม: %s\nรูปแบบ: สนาม HD-2D %dv%d (%s)" % [
+	body.add_child(UIFactory.make_label("%s (พลัง %d)  VS  %s (พลัง %d)\n%s\nรูปแบบ: สนาม HD-2D %dv%d (%s)" % [
 		home["name"], int(home["strength"]), away["name"], int(away["strength"]),
-		GameState.get_role_label(), sel_txt,
+		role_note,
 		EditionConfig.get_default_match_side_size(), EditionConfig.get_default_match_side_size(),
 		"แมตช์กลางคืนไฟสปอตไลต์!" if (GameState.week % 2 == 0 or int(home["division"]) <= 2) else "แมตช์กลางวัน"
-	], 16, UIFactory.COL_TEXT))
+	], 15, UIFactory.COL_TEXT))
 
-	var play_b := UIFactory.make_button("⚽ ลงสู่สนาม HD-2D 2.5D ทันที!", UIFactory.COL_GREEN, 56, 20)
+	var play_b := UIFactory.make_button("⚽ เข้าสู่สนาม HD-2D 2.5D ทันที!", prof["accent"], 56, 19)
 	play_b.pressed.connect(func() -> void:
 		AudioManager.play_sfx("sfx_whistle")
 		GameState.day_in_week = 4
@@ -923,22 +1166,15 @@ func _open_npc_modal(npc_id: String) -> void:
 	var msg: Label = ui["msg"]
 
 	var bond: int = SocialEngine.get_overall_bond(npc)
-	var header_info := UIFactory.make_label("สถานะ: %s (%d) | Trust %d / Closeness %d / Respect %d\nนิสัยเฉพาะตัว: %s\nสตอรี่: %s" % [
+	body.add_child(UIFactory.make_label("ความสัมพันธ์: %s (%d) | Trust %d / Closeness %d / Respect %d\nนิสัย: %s\nสตอรี่: %s" % [
 		SocialEngine.get_bond_label(npc), bond, int(npc["trust"]), int(npc["closeness"]), int(npc["respect"]),
 		", ".join(npc["traits"]), str(npc["backstory"])
-	], 14, UIFactory.COL_TEXT)
-	body.add_child(header_info)
+	], 14, UIFactory.COL_TEXT))
 
-	# Talk topics row
 	var talk_row := HBoxContainer.new()
 	talk_row.add_theme_constant_override("separation", 8)
 	body.add_child(talk_row)
-	var topics: Array[Dictionary] = [
-		{"id": "football", "label": "คุยเรื่องฟุตบอล"},
-		{"id": "life", "label": "คุยเรื่องชีวิต/บ้าน"},
-		{"id": "apologize", "label": "ปรับความเข้าใจ"},
-	]
-	for t: Dictionary in topics:
+	for t: Dictionary in [{"id": "football", "label": "คุยเรื่องฟุตบอล"}, {"id": "life", "label": "คุยเรื่องชีวิต/บ้าน"}, {"id": "apologize", "label": "ปรับความเข้าใจ"}]:
 		var tb := UIFactory.make_button(str(t["label"]), UIFactory.COL_BLUE, 44, 15)
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var tid: String = str(t["id"])
@@ -950,10 +1186,9 @@ func _open_npc_modal(npc_id: String) -> void:
 		)
 		talk_row.add_child(tb)
 
-	# Give Gift Section (Shows 4-tier authentic reactions!)
-	body.add_child(UIFactory.make_label("🎁 มอบของขวัญจากกระเป๋า (%d ชิ้น) — ระวัง! แต่ละคนชอบ/เกลียดไม่เหมือนกัน" % GameState.gift_inventory.size(), 15, UIFactory.COL_GOLD))
+	body.add_child(UIFactory.make_label("🎁 มอบของขวัญ (%d ชิ้นในกระเป๋า — ระวัง! แต่ละคนชอบ/เกลียดต่างกัน)" % GameState.gift_inventory.size(), 15, UIFactory.COL_GOLD))
 	if GameState.gift_inventory.is_empty():
-		body.add_child(UIFactory.make_label("กระเป๋าว่างเปล่า — ไปซื้อของฝากได้ที่ร้านค้าในเมือง!", 14, UIFactory.COL_MUTED))
+		body.add_child(UIFactory.make_label("ไม่มีของขวัญในกระเป๋า — ซื้อได้ที่ร้านค้าเมือง!", 14, UIFactory.COL_MUTED))
 	else:
 		var seen: Dictionary = {}
 		for gid: String in GameState.gift_inventory:
@@ -968,11 +1203,8 @@ func _open_npc_modal(npc_id: String) -> void:
 			var target_gid: String = gid
 			gb.pressed.connect(func() -> void:
 				var res: Dictionary = GameState.give_gift_to_npc(npc_id, target_gid)
-				msg.text = "\"%s\" (ความสัมพันธ์ %+d)" % [str(res["reply"]), int(res["delta"])]
-				msg.add_theme_color_override("font_color", UIFactory.COL_GREEN if int(res["delta"]) > 0 else UIFactory.COL_RED)
-				msg.visible = true
 				_open_npc_modal(npc_id)
-				_show_toast(msg.text, "good" if int(res["delta"]) > 0 else "danger")
+				_show_toast("\"%s\" (%+d)" % [str(res["reply"]), int(res["delta"])], "good" if int(res["delta"]) > 0 else "danger")
 			)
 			body.add_child(gb)
 
@@ -987,13 +1219,12 @@ func _get_gift_data(gid: String) -> Dictionary:
 func _open_dilemma_modal(dilemma: Dictionary) -> void:
 	if dilemma.is_empty():
 		return
-	var ui: Dictionary = _make_modal_card("⚡ เหตุการณ์สำคัญประจำสัปดาห์ (ทุกการเลือกมีผลตามมา!)", 620)
+	var ui: Dictionary = _make_modal_card("⚡ เหตุการณ์ตัดสินใจประจำสัปดาห์ [%s]" % RoleSystem.get_role_profile(GameState.role)["title"], 620)
 	var body: VBoxContainer = ui["body"]
-	body.add_child(UIFactory.make_label(str(dilemma.get("title", "")), 19, UIFactory.COL_GOLD))
-	body.add_child(UIFactory.make_label(str(dilemma.get("desc", "")), 16, UIFactory.COL_TEXT))
-
+	body.add_child(UIFactory.make_label(str(dilemma.get("title", "")), 18, UIFactory.COL_GOLD))
+	body.add_child(UIFactory.make_label(str(dilemma.get("desc", "")), 15, UIFactory.COL_TEXT))
 	for opt: Dictionary in dilemma.get("options", []):
-		var col: Color = UIFactory.COL_RED if str(opt.get("id", "")) == "ignore" else UIFactory.COL_BLUE
+		var col: Color = UIFactory.COL_RED if str(opt.get("id", "")) == "ignore" else UIFactory.get_role_accent(GameState.role)
 		var b := UIFactory.make_button(str(opt["label"]), col, 52, 15)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		var chosen: Dictionary = opt
@@ -1009,21 +1240,21 @@ func _open_dilemma_modal(dilemma: Dictionary) -> void:
 func _open_retirement_modal(summary: Dictionary) -> void:
 	var ui: Dictionary = _make_modal_card("🏆 วาระอำลาสนามในฐานะนักเตะ (อายุ %d ปี)" % int(summary.get("age", 35)))
 	var body: VBoxContainer = ui["body"]
-	body.add_child(UIFactory.make_label("สถิติตลอดอาชีพ: ลงสนาม %d นัด | ยิง %d ประตู | แอสซิสต์ %d ครั้ง\nคุณสามารถเลือกเส้นทางชีวิตบทใหม่ในลีกเดิมได้ทันที!" % [
+	body.add_child(UIFactory.make_label("สถิติตลอดอาชีพ: ลงสนาม %d นัด | ยิง %d ประตู | แอสซิสต์ %d ครั้ง\nเลือกบทบาทใหม่เพื่อสานต่อเรื่องราวในลีกเดิมได้ทันที:" % [
 		int(summary.get("matches", 0)), int(summary.get("goals", 0)), int(summary.get("assists", 0))
-	], 16, UIFactory.COL_TEXT))
-
-	var b_coach := UIFactory.make_button("ผันตัวเป็น 'โค้ชผู้จัดการทีม' ต่อในเซฟนี้!", UIFactory.COL_BLUE, 50, 17)
+	], 15, UIFactory.COL_TEXT))
+	var b_coach := UIFactory.make_button("📋 ผันตัวเป็น 'โค้ชผู้จัดการทีม' ต่อในเซฟนี้!", UIFactory.COL_BLUE, 50, 16)
 	b_coach.pressed.connect(func() -> void:
 		GameState.role = "coach"
+		_rebuild_city_world()
 		_close_modal()
 		_show_toast("เริ่มต้นบทใหม่ในฐานะโค้ชผู้จัดการทีม!", "good")
 	)
 	body.add_child(b_coach)
-
-	var b_board := UIFactory.make_button("ผันตัวเป็น 'บอร์ดบริหารสโมสร' ต่อในเซฟนี้!", UIFactory.COL_GOLD.darkened(0.15), 50, 17)
+	var b_board := UIFactory.make_button("🏛️ ผันตัวเป็น 'บอร์ดบริหารสโมสร' ต่อในเซฟนี้!", UIFactory.COL_AMBER, 50, 16)
 	b_board.pressed.connect(func() -> void:
 		GameState.role = "board"
+		_rebuild_city_world()
 		_close_modal()
 		_show_toast("เริ่มต้นบทใหม่ในฐานะบอร์ดบริหารสโมสร!", "good")
 	)

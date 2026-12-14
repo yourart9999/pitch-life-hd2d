@@ -136,25 +136,26 @@ func _build_ui() -> void:
 	margin.add_child(center)
 
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(560, 440)
-	card.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.05, 0.08, 0.14, 0.88), UIFactory.COL_GOLD, 18, 26))
+	card.custom_minimum_size = Vector2(580, 450)
+	card.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.05, 0.08, 0.14, 0.90), UIFactory.COL_GOLD, 20, 26))
 	center.add_child(card)
+	UIFactory.animate_enter(card)
 
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 14)
 	card.add_child(v)
 
 	v.add_child(UIFactory.make_label("PITCH & LIFE HD-2D", 38, UIFactory.COL_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-	v.add_child(UIFactory.make_label("สนามชีวิตฟุตบอล 2.5D — นักเตะ • โค้ช • บอร์ดบริหาร\n6 ดิวิชั่น 120 สโมสร • 10 เมือง • ระบบชีวิต & ความสัมพันธ์", 16, UIFactory.COL_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	v.add_child(UIFactory.make_label("สนามชีวิตฟุตบอล 2.5D — 3 บทบาทแยกอำนาจชัดเจน (นักเตะ • โค้ช • บอร์ด)\n6 ดิวิชั่น 120 สโมสร • 10 เมือง • ชีวิตประจำวัน & ความสัมพันธ์", 15, UIFactory.COL_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
 
-	var new_btn := UIFactory.make_button("เริ่มอาชีพใหม่ (เลือกบทบาท & สโมสร)", UIFactory.COL_GREEN, 56, 20)
+	var new_btn := UIFactory.make_button("⚽ เริ่มอาชีพใหม่ (เลือกบทบาท & สโมสร)", UIFactory.COL_GREEN, 56, 20)
 	new_btn.pressed.connect(func() -> void:
 		AudioManager.play_sfx("sfx_click")
 		get_tree().change_scene_to_file("res://scenes/ui/new_game_screen.tscn")
 	)
 	v.add_child(new_btn)
 
-	_continue_btn = UIFactory.make_button("เล่นต่อจากเซฟล่าสุด", UIFactory.COL_BLUE, 52, 18)
+	_continue_btn = UIFactory.make_button("▶ เล่นต่อจากเซฟล่าสุด", UIFactory.COL_BLUE, 52, 18)
 	_continue_btn.disabled = not SaveManager.has_save()
 	_continue_btn.pressed.connect(func() -> void:
 		AudioManager.play_sfx("sfx_click")
@@ -168,18 +169,18 @@ func _build_ui() -> void:
 	row.add_theme_constant_override("separation", 10)
 	v.add_child(row)
 
-	_edition_btn = UIFactory.make_button("เวอร์ชัน: " + EditionConfig.get_edition_name(), Color(0.42, 0.28, 0.68), 48, 15)
+	_edition_btn = UIFactory.make_button("UI แพลตฟอร์ม: " + EditionConfig.get_edition_name(), Color(0.42, 0.28, 0.72), 48, 15)
 	_edition_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_edition_btn.pressed.connect(func() -> void:
 		AudioManager.play_sfx("sfx_click")
 		var next_ed: EditionConfig.Edition = EditionConfig.Edition.PC_EXTENDED if EditionConfig.is_mobile_edition() else EditionConfig.Edition.MOBILE
 		EditionConfig.set_edition(next_ed)
 		SettingsManager.save_settings()
-		_edition_btn.text = "เวอร์ชัน: " + EditionConfig.get_edition_name()
+		_edition_btn.text = "UI แพลตฟอร์ม: " + EditionConfig.get_edition_name()
 	)
 	row.add_child(_edition_btn)
 
-	_gfx_btn = UIFactory.make_button("กราฟิก: " + SettingsManager.get_graphics_name(), Color(0.26, 0.34, 0.48), 48, 15)
+	_gfx_btn = UIFactory.make_button("กราฟิก: " + SettingsManager.get_graphics_name(), Color(0.24, 0.34, 0.48), 48, 15)
 	_gfx_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_gfx_btn.pressed.connect(func() -> void:
 		AudioManager.play_sfx("sfx_click")
@@ -188,4 +189,4 @@ func _build_ui() -> void:
 	)
 	row.add_child(_gfx_btn)
 
-	v.add_child(UIFactory.make_label("Demo v1.0 สมบูรณ์ | Mobile APK (กระชับสัมผัสลื่น) & PC Extended (FM-Style ลึกกว่า)", 13, UIFactory.COL_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	v.add_child(UIFactory.make_label("Demo v1.1 | แยก UI มือถือ (สมาร์ทโฟนแอป) vs PC (สถานีทำงาน FM26) + 4 เลเยอร์ UI ครบชุด", 13, UIFactory.COL_MUTED, HORIZONTAL_ALIGNMENT_CENTER))

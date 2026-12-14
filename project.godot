@@ -31,7 +31,7 @@ window/handheld/orientation=4
 
 [gui]
 
-theme/custom_font="res://assets/fonts/Sarabun-Regular.ttf"
+theme/custom_font="res://assets/fonts/game_font.tres"
 
 [input]
 

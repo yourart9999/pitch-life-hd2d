@@ -745,13 +745,112 @@ func complete_match(home_goals: int, away_goals: int, p_goals: int, p_assists: i
 	return res
 
 
-# --- Coach & Board Management Actions ---
+# ==============================================================================
+# STRICTLY SEPARATED ROLE ACTIONS & INTER-ROLE CONNECTIONS
+# ==============================================================================
+
+# --- 1. PLAYER ROLE ACTIONS (Cannot touch club treasury, tactics, or sell teammates) ---
+
+func request_player_wage_raise() -> Dictionary:
+	if role != "player":
+		return {"ok": false, "message": "เฉพาะโหมดนักเตะเท่านั้นที่ขอขึ้นค่าเหนื่อยส่วนตัวจากบอร์ดได้"}
+	var club: Dictionary = get_current_club()
+	var board: Dictionary = get_npc("npc_board")
+	var b_trust: int = int(board.get("trust", 10))
+	var current_w: int = int(club.get("player_weekly_wage", 300))
+	if b_trust < -10 or int(club["club_cash"]) < current_w * 4:
+		if not board.is_empty():
+			board["trust"] = clampi(b_trust - 6, -100, 100)
+		AudioManager.play_sfx("sfx_gift_reject")
+		return {"ok": false, "message": "บอร์ดปฏิเสธคำขอขึ้นค่าเหนื่อย! (ความเชื่อใจบอร์ดต่ำหรืองบสโมสรตึงตัว)"}
+	var raise: int = maxi(80, int(round(float(current_w) * 0.22)))
+	club["player_weekly_wage"] = current_w + raise
+	if not board.is_empty():
+		board["respect"] = clampi(int(board["respect"]) + 4, -100, 100)
+	AudioManager.play_sfx("sfx_coins")
+	add_news("บอร์ดอนุมัติขึ้นค่าเหนื่อยส่วนตัวให้คุณ +%d บาท/สัปดาห์!" % raise)
+	EventBus.stats_updated.emit()
+	return {"ok": true, "message": "บอร์ดอนุมัติ! ค่าเหนื่อยใหม่ของคุณคือ %d บาท/สัปดาห์ (+%d)" % [int(club["player_weekly_wage"]), raise]}
+
+
+func get_player_transfer_offers() -> Array[Dictionary]:
+	## Generates 4 realistic club offers from other cities for Player (or Coach job offers).
+	var offers: Array[Dictionary] = []
+	var my_club: Dictionary = get_current_club()
+	var my_div: int = int(my_club.get("division", 6))
+	var my_city: String = str(my_club.get("city_id", ""))
+	var seen_cities: Dictionary = {my_city: true}
+	for c: Dictionary in clubs:
+		if str(c["id"]) == current_club_id:
+			continue
+		var c_div: int = int(c["division"])
+		var cid: String = str(c["city_id"])
+		if abs(c_div - my_div) <= 1 and not seen_cities.has(cid):
+			seen_cities[cid] = true
+			offers.append(c)
+			if offers.size() >= 4:
+				break
+	return offers
+
+
+# --- 2. COACH ROLE ACTIONS (Tactics, Team Training, Scouting -> Propose to Board) ---
+
+func do_team_training(drill: String) -> Dictionary:
+	if role != "coach":
+		return {"ok": false, "message": "เฉพาะโหมดโค้ชเท่านั้นที่คุมซ้อมทั้งทีมได้"}
+	if energy < 18:
+		return {"ok": false, "message": "คุณล้าเกินไป! พักผ่อนก่อนลงสนามคุมซ้อม"}
+	var club: Dictionary = get_current_club()
+	energy = clampi(energy - 18, 0, 100)
+	hunger = clampi(hunger - 12, 0, 100)
+	hygiene = clampi(hygiene - 12, 0, 100)
+	var msg: String = ""
+	match drill:
+		"attack":
+			club["attack"] = clampi(int(club["attack"]) + 2, 35, 95)
+			club["strength"] = clampi(int(club["strength"]) + 1, 35, 95)
+			msg = "คุมซ้อมเกมรุกทั้งทีมสำเร็จ! (Attack +2, พลังทีม +1)"
+		"defense":
+			club["defense"] = clampi(int(club["defense"]) + 2, 35, 95)
+			club["strength"] = clampi(int(club["strength"]) + 1, 35, 95)
+			msg = "คุมซ้อมเกมรับและยืนโซนสำเร็จ! (Defense +2, พลังทีม +1)"
+		_:
+			for npc: Dictionary in cast:
+				if npc.get("role", "") == "TEAMMATE":
+					npc["morale"] = clampi(int(npc.get("morale", 60)) + 10, 0, 100)
+					npc["trust"] = clampi(int(npc["trust"]) + 5, -100, 100)
+			msg = "ซ้อมจูนทีมเวิร์กในห้องแต่งตัวสำเร็จ! (ขวัญกำลังใจและ Trust ลูกทีมทุกคนเพิ่มขึ้น)"
+	AudioManager.play_sfx("sfx_whistle")
+	advance_time_slot(1)
+	return {"ok": true, "message": msg}
+
+
+func toggle_squad_starter(npc_id: String) -> Dictionary:
+	if role != "coach":
+		return {"ok": false, "message": "เฉพาะโหมดโค้ชเท่านั้นที่จัดตัวจริง-สำรองได้"}
+	var npc: Dictionary = get_npc(npc_id)
+	if npc.is_empty() or npc.get("role", "") != "TEAMMATE":
+		return {"ok": false, "message": "ไม่พบนักเตะในทีม"}
+	var now_starter: bool = not bool(npc.get("is_starter", false))
+	npc["is_starter"] = now_starter
+	if now_starter:
+		npc["trust"] = clampi(int(npc["trust"]) + 6, -100, 100)
+		npc["morale"] = clampi(int(npc.get("morale", 60)) + 6, 0, 100)
+	else:
+		npc["trust"] = clampi(int(npc["trust"]) - 8, -100, 100)
+		npc["morale"] = clampi(int(npc.get("morale", 60)) - 10, 0, 100)
+	AudioManager.play_sfx("sfx_click")
+	EventBus.stats_updated.emit()
+	return {"ok": true, "message": "%s ถูกจัดเป็น %s (%s)" % [npc["name"], "ตัวจริง" if now_starter else "ตัวสำรอง", "+ใจลูกทีม" if now_starter else "เจ้าตัวไม่พอใจที่โดนดรอป!"]}
+
 
 func scout_player(scout_id: String) -> Dictionary:
+	if role != "coach":
+		return {"ok": false, "message": "เฉพาะโหมดโค้ชเท่านั้นที่สั่งส่งแมวมองได้"}
 	var cost: int = 250
 	var club: Dictionary = get_current_club()
 	if int(club["club_cash"]) < cost:
-		return {"ok": false, "message": "งบสโมสรไม่พอส่งแมวมอง (ต้องการ %d)" % cost}
+		return {"ok": false, "message": "งบแมวมองของสโมสรไม่พอ (ต้องการ %d)" % cost}
 	for p: Dictionary in scout_pool:
 		if str(p["id"]) == scout_id:
 			club["club_cash"] = int(club["club_cash"]) - cost
@@ -763,23 +862,31 @@ func scout_player(scout_id: String) -> Dictionary:
 
 
 func sign_scouted_player(scout_id: String) -> Dictionary:
+	## Inter-Role Link (Coach -> Board): Coach proposes transfer; Board checks trust & budget!
+	if role != "coach":
+		return {"ok": false, "message": "เฉพาะโหมดโค้ชเท่านั้นที่เสนอซื้อตัวนักเตะจากแมวมองได้"}
 	var club: Dictionary = get_current_club()
+	var board: Dictionary = get_npc("npc_board")
+	if not board.is_empty() and int(board.get("trust", 15)) < -15:
+		AudioManager.play_sfx("sfx_gift_reject")
+		return {"ok": false, "message": "บอร์ดบริหารปฏิเสธคำขอซื้อตัว! ความสัมพันธ์ของคุณกับบอร์ดต่ำเกินไป"}
+
 	for i in range(scout_pool.size()):
 		var p: Dictionary = scout_pool[i]
 		if str(p["id"]) == scout_id:
 			var fee: int = int(p["value"])
 			if int(club["club_cash"]) < fee:
-				return {"ok": false, "message": "งบสโมสรไม่พอซื้อตัว! (ค่าตัว %d, งบ %d)" % [fee, int(club["club_cash"])]}
+				return {"ok": false, "message": "บอร์ดไม่อนุมัติเพราะงบสโมสรไม่พอ! (ค่าตัว %d, งบ %d)" % [fee, int(club["club_cash"])]}
 			club["club_cash"] = int(club["club_cash"]) - fee
 			club["weekly_wage_bill"] = int(club["weekly_wage_bill"]) + int(p["wage"])
 			club["strength"] = clampi(int(club["strength"]) + 2, 38, 95)
 			var new_tm: Dictionary = p.duplicate(true)
 			new_tm["id"] = "tm_signed_%d" % _rng.randi_range(100, 999)
 			new_tm["role"] = "TEAMMATE"
-			new_tm["trust"] = 25
-			new_tm["closeness"] = 15
-			new_tm["respect"] = 25
-			new_tm["morale"] = 78
+			new_tm["trust"] = 28
+			new_tm["closeness"] = 16
+			new_tm["respect"] = 28
+			new_tm["morale"] = 80
 			new_tm["is_starter"] = true
 			new_tm["contract_years"] = 3
 			new_tm["instruction"] = "balanced"
@@ -787,13 +894,34 @@ func sign_scouted_player(scout_id: String) -> Dictionary:
 			cast.append(new_tm)
 			scout_pool.remove_at(i)
 			AudioManager.play_sfx("sfx_gift_love")
-			add_news("เซ็นสัญญาคว้าตัว %s (OVR %d) ค่าตัว %d!" % [new_tm["name"], new_tm["overall"], fee])
+			add_news("บอร์ดอนุมัติคำขอโค้ช! เซ็นสัญญาคว้าตัว %s (OVR %d) ค่าตัว %d!" % [new_tm["name"], new_tm["overall"], fee])
 			EventBus.stats_updated.emit()
-			return {"ok": true, "message": "เซ็นสัญญา %s เข้าทีมสำเร็จ!" % new_tm["name"]}
+			return {"ok": true, "message": "บอร์ดอนุมัติงบ! เซ็นสัญญา %s เข้าทีมสำเร็จ!" % new_tm["name"]}
 	return {"ok": false, "message": "ไม่พบนักเตะในตลาด"}
 
 
+func request_board_extra_budget() -> Dictionary:
+	## Inter-Role Link (Coach -> Board)
+	if role != "coach":
+		return {"ok": false, "message": "เฉพาะโหมดโค้ชเท่านั้นที่ของบเสริมทัพจากบอร์ดได้"}
+	var board: Dictionary = get_npc("npc_board")
+	var club: Dictionary = get_current_club()
+	if not board.is_empty() and int(board.get("trust", 0)) >= 20:
+		club["club_cash"] = int(club["club_cash"]) + 2200
+		board["trust"] = clampi(int(board["trust"]) - 10, -100, 100)
+		AudioManager.play_sfx("sfx_coins")
+		add_news("บอร์ดเชื่อใจโค้ช! อัดฉีดงบเสริมทัพเพิ่ม +2,200 บาท")
+		EventBus.stats_updated.emit()
+		return {"ok": true, "message": "บอร์ดอนุมัติอัดฉีดงบเสริมทัพ +2,200 บาท!"}
+	AudioManager.play_sfx("sfx_gift_reject")
+	return {"ok": false, "message": "บอร์ดปฏิเสธ! ต้องสร้างความไว้ใจ (Trust ≥ 20) กับบอร์ดก่อนขอเพิ่มงบ"}
+
+
+# --- 3. BOARD ROLE ACTIONS (Club Finances, Stadium, Contracts, Sell, Hire/Fire Coach) ---
+
 func sell_squad_player(npc_id: String) -> Dictionary:
+	if role != "board":
+		return {"ok": false, "message": "เฉพาะโหมดบอร์ดบริหารเท่านั้นที่มีอำนาจขายนักเตะออกจากสโมสร"}
 	var club: Dictionary = get_current_club()
 	for i in range(cast.size()):
 		var n: Dictionary = cast[i]
@@ -803,18 +931,24 @@ func sell_squad_player(npc_id: String) -> Dictionary:
 			club["weekly_wage_bill"] = maxi(600, int(club["weekly_wage_bill"]) - int(n.get("wage", 250)))
 			var sold_name: String = str(n["name"])
 			cast.remove_at(i)
-			# Selling a beloved teammate upsets remaining teammates slightly
+			# Inter-Role Consequence: Selling a player upsets Coach & remaining squad!
+			var coach: Dictionary = get_npc("npc_coach")
+			if not coach.is_empty():
+				coach["respect"] = clampi(int(coach["respect"]) - 10, -100, 100)
+				coach["trust"] = clampi(int(coach["trust"]) - 8, -100, 100)
 			for other: Dictionary in cast:
 				if other.get("role", "") == "TEAMMATE":
-					other["trust"] = clampi(int(other["trust"]) - 4, -100, 100)
+					other["trust"] = clampi(int(other["trust"]) - 5, -100, 100)
 			AudioManager.play_sfx("sfx_coins")
-			add_news("ขาย %s ออกจากทีม รับเงินเข้าสโมสร +%d" % [sold_name, fee])
+			add_news("บอร์ดขาย %s ออกจากทีม รับเงิน +%d (โค้ชและห้องแต่งตัวไม่พอใจ!)" % [sold_name, fee])
 			EventBus.stats_updated.emit()
-			return {"ok": true, "message": "ขาย %s รับเงินเข้าสโมสร +%d เรียบร้อย" % [sold_name, fee]}
+			return {"ok": true, "message": "ขาย %s รับเงินเข้าสโมสร +%d (ผลตามมา: โค้ช -10 ความเคารพ)" % [sold_name, fee]}
 	return {"ok": false, "message": "ไม่สามารถขายตัวละครนี้ได้"}
 
 
 func upgrade_stadium() -> Dictionary:
+	if role != "board":
+		return {"ok": false, "message": "เฉพาะโหมดบอร์ดบริหารเท่านั้นที่อนุมัติงบอัปเกรดสนามได้"}
 	var club: Dictionary = get_current_club()
 	var lv: int = int(club.get("stadium_level", 1))
 	if lv >= 6:
@@ -825,10 +959,72 @@ func upgrade_stadium() -> Dictionary:
 	club["club_cash"] = int(club["club_cash"]) - cost
 	club["stadium_level"] = lv + 1
 	club["fan_loyalty"] = clampi(int(club["fan_loyalty"]) + 10, 0, 100)
+	var coach: Dictionary = get_npc("npc_coach")
+	if not coach.is_empty():
+		coach["respect"] = clampi(int(coach["respect"]) + 10, -100, 100)
 	AudioManager.play_sfx("sfx_gift_love")
-	add_news("อัปเกรดสนามและไฟสปอตไลต์เป็นระดับ %d สำเร็จ!" % (lv + 1))
+	add_news("บอร์ดอัปเกรดสนามและศูนย์ฝึกเป็น Lv.%d! รายได้ตั๋วและกำลังใจโค้ชพุ่งสูง" % (lv + 1))
 	EventBus.stats_updated.emit()
-	return {"ok": true, "message": "อัปเกรดสนามเป็นระดับ %d! รายได้ตั๋วและศรัทธาแฟนบอลเพิ่มขึ้น" % (lv + 1)}
+	return {"ok": true, "message": "อัปเกรดสนามเป็นระดับ %d สำเร็จ! (+10 แฟนบอล, +10 ความเคารพจากโค้ช)" % (lv + 1)}
+
+
+func replace_head_coach() -> Dictionary:
+	if role != "board":
+		return {"ok": false, "message": "เฉพาะโหมดบอร์ดบริหารเท่านั้นที่ปลด/จ้างหัวหน้าโค้ชได้"}
+	var club: Dictionary = get_current_club()
+	var severance: int = 1800
+	if int(club["club_cash"]) < severance:
+		return {"ok": false, "message": "งบสโมสรไม่พอจ่ายค่าชดเชยปลดโค้ช (ต้องการ %d)" % severance}
+	club["club_cash"] = int(club["club_cash"]) - severance
+	var coach: Dictionary = get_npc("npc_coach")
+	var new_names: Array[String] = ["โค้ชกิตติศักดิ์", "โค้ชสุรชัย", "โค้ชมาร์ติน", "โค้ชเรืองฤทธิ์", "โค้ชไพศาล"]
+	var picked: String = new_names[_rng.randi_range(0, new_names.size() - 1)]
+	if not coach.is_empty():
+		coach["name"] = "%s (หัวหน้าโค้ชคนใหม่)" % picked
+		coach["trust"] = 35
+		coach["respect"] = 35
+		coach["closeness"] = 20
+		coach["angry_days"] = 0
+	club["strength"] = clampi(int(club["strength"]) + 2, 38, 95)
+	AudioManager.play_sfx("sfx_whistle")
+	add_news("บอร์ดสั่งปลดโค้ชเก่า (จ่ายชดเชย %d) และแต่งตั้ง %s เข้าคุมทัพ!" % [severance, picked])
+	EventBus.stats_updated.emit()
+	return {"ok": true, "message": "แต่งตั้ง %s เข้าคุมทีมแทนเรียบร้อย! (จ่ายค่าชดเชย %d, พลังทีม +2)" % [picked, severance]}
+
+
+func pay_team_bonus() -> Dictionary:
+	if role != "board":
+		return {"ok": false, "message": "เฉพาะโหมดบอร์ดบริหารเท่านั้นที่อัดฉีดโบนัสทั้งทีมได้"}
+	var club: Dictionary = get_current_club()
+	var cost: int = 1000
+	if int(club["club_cash"]) < cost:
+		return {"ok": false, "message": "งบสโมสรไม่พออัดฉีดโบนัส (ต้องการ %d)" % cost}
+	club["club_cash"] = int(club["club_cash"]) - cost
+	for npc: Dictionary in cast:
+		if npc.get("role", "") == "TEAMMATE" or npc.get("role", "") == "COACH":
+			npc["trust"] = clampi(int(npc["trust"]) + 10, -100, 100)
+			npc["morale"] = clampi(int(npc.get("morale", 60)) + 14, 0, 100)
+	AudioManager.play_sfx("sfx_gift_love")
+	add_news("บอร์ดอัดฉีดโบนัสพิเศษ 1,000 บาท! โค้ชและนักเตะทั้งทีมฮึกเหิมสุดขีด")
+	EventBus.stats_updated.emit()
+	return {"ok": true, "message": "อัดฉีดโบนัสทีม 1,000 บาทสำเร็จ! (+10 Trust และ +14 Morale ทั้งทีมและโค้ช)"}
+
+
+func do_board_sponsor_pitch() -> Dictionary:
+	if role != "board":
+		return {"ok": false, "message": "เฉพาะโหมดบอร์ดบริหารเท่านั้น"}
+	if energy < 20:
+		return {"ok": false, "message": "คุณเหนื่อยเกินไป! พักผ่อนก่อนออกไปเจรจาธุรกิจ"}
+	var club: Dictionary = get_current_club()
+	var deal: int = 900 + int(club.get("stadium_level", 1)) * 320
+	club["club_cash"] = int(club["club_cash"]) + deal
+	personal_cash += 260
+	energy = clampi(energy - 20, 0, 100)
+	hunger = clampi(hunger - 12, 0, 100)
+	AudioManager.play_sfx("sfx_coins")
+	add_news("บอร์ดปิดดีลสปอนเซอร์ในเมืองสำเร็จ! (+%d เข้าสโมสร, +260 เบี้ยเลี้ยงส่วนตัว)" % deal)
+	advance_time_slot(1)
+	return {"ok": true, "message": "ปิดดีลสปอนเซอร์สำเร็จ! งบสโมสร +%d และเบี้ยเลี้ยงส่วนตัว +260 บาท" % deal}
 
 
 func transfer_to_club(new_club_id: String) -> Dictionary:

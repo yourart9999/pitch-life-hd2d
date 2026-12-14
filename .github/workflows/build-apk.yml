@@ -83,13 +83,20 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.0-demo"
+          TAG="v1.1-demo"
+          NOTES="ไฟล์ติดตั้งเกม **Pitch & Life HD-2D (Demo v1.1 — UI Overhaul & Strict 3-Role Edition)** พร้อมเล่นทันที:
+          - 📱 **Android:** โหลดไฟล์ \`PitchLifeHD2D_Demo.apk\` (เวอร์ชัน 1.1.0) ลงมือถือ Android แล้วติดตั้งทับของเดิมได้เลย
+          - 💻 **Windows PC:** โหลดไฟล์ \`PitchLifeHD2D_Win.exe\` ดับเบิลคลิกเปิดเล่นได้เลย (UI แยกเป็น PC Workstation สไตล์ FM26)
+
+          ### สิ่งที่ปรับปรุงใหม่ใน v1.1
+          1. **ยกเครื่อง UI แยก Mobile vs PC ชัดเจน** — มือถือใช้ Diegetic Smartphone UI (App Grid กดง่ายมือเดียว + แถบสถานะ) ส่วน PC ใช้ FM26 Desktop Workstation (Sidebar + คีย์ลัด [1]-[6]/[F5]/[Esc] + 2 คอลัมน์)
+          2. **ครบ 4 ประเภท Game UI** — Diegetic (มือถือ/หลอดไฟห้องดับ), Non-Diegetic (HUD แยกสีตามโหมด + เป้าหมายถัดไปสไตล์ Persona 5), Spatial (ลูกศรนำทาง 3D, วงแหวนความสัมพันธ์รอบตัว NPC, เส้นโค้งวิถียิง 3D), Meta (ขอบจอเตือนหิว/หมดแรง/ยิงเข้า)
+          3. **แยกสิทธิ์ 3 โหมดเด็ดขาดและโชว์ความเชื่อมโยงชัดเจน** — นักเตะ (เขียว), โค้ช (ฟ้า), บอร์ดบริหาร (ทอง) ไม่ปนเมนูกันอีกต่อไป และมีผลกระทบเชื่อมถึงกันจริงทั้ง 3 ฝ่าย"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "build/android/${APK_NAME}" "build/pc/PitchLifeHD2D_Win.exe" --clobber
+            gh release edit "$TAG" --title "Pitch & Life HD-2D — Demo v1.1 (UI Overhaul + 3 Modes)" --notes "$NOTES"
           else
             gh release create "$TAG" "build/android/${APK_NAME}" "build/pc/PitchLifeHD2D_Win.exe" \
-              --title "Pitch & Life HD-2D — Demo v1.0 (Android APK + PC)" \
-              --notes "ไฟล์ติดตั้งเกม **Pitch & Life HD-2D (Demo v1.0)** พร้อมเล่นทันที:
-          - 📱 **Android:** โหลดไฟล์ \`PitchLifeHD2D_Demo.apk\` ลงมือถือ Android แล้วกดติดตั้งเล่นได้เลย
-          - 💻 **Windows PC:** โหลดไฟล์ \`PitchLifeHD2D_Win.exe\` ดับเบิลคลิกเปิดเล่นได้เลย (รองรับโหมด PC Extended แบบ FM26)"
+              --title "Pitch & Life HD-2D — Demo v1.1 (UI Overhaul + 3 Modes)" \
+              --notes "$NOTES"
           fi

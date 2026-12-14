@@ -44,7 +44,10 @@ var _poss_them_time: float = 0.0
 var _live_mentality: int = 1
 var _live_pressing: int = 1
 
-# HUD references
+# HUD & 4-Layer UI references
+var _meta_overlay: MetaOverlay
+var _aim_arrow: MeshInstance3D
+var _arc_dots: Array[MeshInstance3D] = []
 var _hud_layer: CanvasLayer
 var _score_lbl: Label
 var _clock_lbl: Label
@@ -370,6 +373,42 @@ func _get_anchors(side_size: int, side_sign: float) -> Array[Vector3]:
 
 
 func _build_hud() -> void:
+	# 1. Meta UI Layer (Goal flash & low stamina fatigue border)
+	_meta_overlay = MetaOverlay.new()
+	add_child(_meta_overlay)
+
+	# 2. Spatial UI (3D Ground Aim Arrow + 6-Dot Shot Trajectory Arc when charging shot!)
+	_aim_arrow = MeshInstance3D.new()
+	var prism := PrismMesh.new()
+	prism.size = Vector3(0.42, 0.56, 0.12)
+	_aim_arrow.mesh = prism
+	var amat := StandardMaterial3D.new()
+	amat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	amat.albedo_color = Color(0.98, 0.86, 0.28, 0.92)
+	amat.emission_enabled = true
+	amat.emission = Color(0.98, 0.86, 0.28)
+	amat.emission_energy_multiplier = 1.8
+	_aim_arrow.material_override = amat
+	_aim_arrow.visible = false
+	add_child(_aim_arrow)
+
+	var dot_mat := StandardMaterial3D.new()
+	dot_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dot_mat.albedo_color = Color(1.0, 0.42, 0.30, 0.92)
+	dot_mat.emission_enabled = true
+	dot_mat.emission = Color(1.0, 0.48, 0.28)
+	dot_mat.emission_energy_multiplier = 2.0
+	for _di in range(6):
+		var dm := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.14
+		dm.mesh = sm
+		dm.material_override = dot_mat
+		dm.visible = false
+		add_child(dm)
+		_arc_dots.append(dm)
+
+	# 3. Non-Diegetic HUD Layer (Strictly Separated per Role & Platform!)
 	_hud_layer = CanvasLayer.new()
 	_hud_layer.layer = 20
 	add_child(_hud_layer)
@@ -385,15 +424,18 @@ func _build_hud() -> void:
 	root_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_child(root_box)
 
+	var role_str: String = str(_ctx.get("role", "player"))
+	var role_accent: Color = UIFactory.get_role_accent(role_str)
+
 	# Top Broadcast Scoreboard
 	var sb_panel := PanelContainer.new()
-	sb_panel.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.06, 0.09, 0.16, 0.90), UIFactory.COL_GOLD, 12, 8))
+	sb_panel.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.05, 0.08, 0.15, 0.92), role_accent, 14, 8))
 	sb_panel.anchor_left = 0.5
 	sb_panel.anchor_right = 0.5
-	sb_panel.offset_left = -280
-	sb_panel.offset_right = 280
+	sb_panel.offset_left = -290
+	sb_panel.offset_right = 290
 	sb_panel.offset_top = 0
-	sb_panel.offset_bottom = 66
+	sb_panel.offset_bottom = 64
 	root_box.add_child(sb_panel)
 
 	var sb_h := HBoxContainer.new()
@@ -406,85 +448,94 @@ func _build_hud() -> void:
 	_clock_lbl = UIFactory.make_label("00'", 20, UIFactory.COL_GOLD, HORIZONTAL_ALIGNMENT_CENTER)
 	sb_h.add_child(_clock_lbl)
 
-	# Top-right Quick Speed / Skip / Exit Controls
+	# Top-Right Speed & Skip Match Controls
 	var top_r := HBoxContainer.new()
 	top_r.anchor_left = 1.0
 	top_r.anchor_right = 1.0
-	top_r.offset_left = -260
+	top_r.offset_left = -225
 	top_r.offset_right = 0
 	top_r.offset_top = 4
-	top_r.offset_bottom = 52
+	top_r.offset_bottom = 50
 	top_r.add_theme_constant_override("separation", 8)
 	root_box.add_child(top_r)
 
 	var speed_btn := UIFactory.make_button("1x", UIFactory.COL_BLUE, 44, 15)
-	speed_btn.custom_minimum_size = Vector2(68, 44)
+	speed_btn.custom_minimum_size = Vector2(66, 44)
 	speed_btn.pressed.connect(func() -> void:
 		_sim_speed = 2.0 if _sim_speed < 1.5 else 1.0
 		speed_btn.text = "%dx" % int(_sim_speed)
 	)
 	top_r.add_child(speed_btn)
 
-	var sim_btn := UIFactory.make_button("ข้ามจบเกม", UIFactory.COL_GOLD.darkened(0.2), 44, 15)
-	sim_btn.custom_minimum_size = Vector2(130, 44)
+	var sim_btn := UIFactory.make_button("ข้ามจบเกม", UIFactory.COL_GOLD.darkened(0.18), 44, 15)
+	sim_btn.custom_minimum_size = Vector2(138, 44)
 	sim_btn.pressed.connect(_fast_finish_match)
 	top_r.add_child(sim_btn)
 
-	# Top-left Player Stamina & Shot Charge (or Role Info)
+	# Top-Left Role-Specific Panel (Player=Stamina/Charge | Coach=Tactics | Board=VIP Finance!)
 	var tl_panel := PanelContainer.new()
-	tl_panel.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.06, 0.09, 0.16, 0.85), UIFactory.COL_BORDER, 10, 8))
+	tl_panel.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.05, 0.08, 0.15, 0.88), role_accent, 12, 8))
 	tl_panel.offset_left = 0
 	tl_panel.offset_top = 0
-	tl_panel.offset_right = 240
-	tl_panel.offset_bottom = 86
+	tl_panel.offset_right = 264
+	tl_panel.offset_bottom = 96
 	root_box.add_child(tl_panel)
 
 	var tl_v := VBoxContainer.new()
-	tl_v.add_theme_constant_override("separation", 4)
+	tl_v.add_theme_constant_override("separation", 5)
 	tl_panel.add_child(tl_v)
-	tl_v.add_child(UIFactory.make_label("โหมด: %s" % GameState.get_role_label(), 14, UIFactory.COL_GOLD))
-	_stamina_bar = UIFactory.make_bar(100.0, 100.0, UIFactory.COL_GREEN, 12)
-	tl_v.add_child(_stamina_bar)
-	_charge_bar = UIFactory.make_bar(0.0, 100.0, UIFactory.COL_RED, 10)
-	tl_v.add_child(_charge_bar)
+	tl_v.add_child(UIFactory.make_role_badge(role_str))
+
+	if role_str == "player":
+		_stamina_bar = UIFactory.make_bar(100.0, 100.0, UIFactory.COL_GREEN, 12)
+		tl_v.add_child(_stamina_bar)
+		_charge_bar = UIFactory.make_bar(0.0, 100.0, UIFactory.COL_RED, 10)
+		tl_v.add_child(_charge_bar)
+	elif role_str == "coach":
+		tl_v.add_child(UIFactory.make_label("คุมข้างสนาม: %s\nสั่งแท็กติกสดได้ที่แถบด้านล่าง" % TacticsEngine.FORMATIONS[int(GameState.tactics["formation"])], 13, UIFactory.COL_TEXT))
+	else:
+		var club: Dictionary = GameState.get_current_club()
+		var est_fin: Dictionary = EconomyEngine.compute_weekly_club_finances(club, _is_home, GameState.win_streak)
+		tl_v.add_child(UIFactory.make_label("ห้องรับรอง VIP บอร์ดบริหาร\nคาดการณ์ตั๋วนัดนี้: +%d บ. | แฟนบอล %d%%" % [
+			int(est_fin["ticket_income"]), int(club.get("fan_loyalty", 50))
+		], 13, UIFactory.COL_GOLD))
 
 	# PC Extended Live Match Analytics Box (FM26 PC Style!)
 	if EditionConfig.has_match_analytics_heatmap():
 		var ana_p := PanelContainer.new()
-		ana_p.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.06, 0.09, 0.16, 0.86), UIFactory.COL_BLUE, 10, 8))
+		ana_p.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.05, 0.08, 0.15, 0.88), UIFactory.COL_BLUE, 10, 8))
 		ana_p.offset_left = 0
-		ana_p.offset_top = 96
-		ana_p.offset_right = 240
-		ana_p.offset_bottom = 220
+		ana_p.offset_top = 104
+		ana_p.offset_right = 264
+		ana_p.offset_bottom = 228
 		root_box.add_child(ana_p)
 		_analytics_lbl = UIFactory.make_label("PC Match Analytics", 13, UIFactory.COL_TEXT)
 		ana_p.add_child(_analytics_lbl)
 
-	# Coach / Board Touchline Tactical Shout Bar
-	var role_str: String = str(_ctx.get("role", "player"))
-	if role_str == "coach" or role_str == "board":
+	# COACH-ONLY Touchline Tactical Shout Bar (NOT shown in Board or Player mode!)
+	if role_str == "coach":
 		_coach_bar = HBoxContainer.new()
 		_coach_bar.anchor_left = 0.5
 		_coach_bar.anchor_right = 0.5
 		_coach_bar.anchor_top = 1.0
 		_coach_bar.anchor_bottom = 1.0
-		_coach_bar.offset_left = -310
-		_coach_bar.offset_right = 310
-		_coach_bar.offset_top = -64
-		_coach_bar.offset_bottom = -8
+		_coach_bar.offset_left = -320
+		_coach_bar.offset_right = 320
+		_coach_bar.offset_top = -66
+		_coach_bar.offset_bottom = -10
 		_coach_bar.alignment = BoxContainer.ALIGNMENT_CENTER
 		_coach_bar.add_theme_constant_override("separation", 10)
 		root_box.add_child(_coach_bar)
 
 		var shouts: Array[Dictionary] = [
-			{"label": "รับแน่น!", "m": 0, "p": 0, "col": UIFactory.COL_BLUE},
-			{"label": "สมดุล", "m": 1, "p": 1, "col": UIFactory.COL_GREEN},
-			{"label": "บุกเต็มตัว!", "m": 2, "p": 2, "col": UIFactory.COL_RED},
-			{"label": "กระตุ้นลูกทีม!", "m": -1, "p": -1, "col": UIFactory.COL_GOLD},
+			{"label": "🛡️ รับแน่น!", "m": 0, "p": 0, "col": UIFactory.COL_BLUE},
+			{"label": "⚖️ สมดุล", "m": 1, "p": 1, "col": UIFactory.COL_GREEN},
+			{"label": "⚔️ บุกเต็มตัว!", "m": 2, "p": 2, "col": UIFactory.COL_RED},
+			{"label": "🔥 ปลุกใจทีม!", "m": -1, "p": -1, "col": UIFactory.COL_GOLD},
 		]
 		for sh: Dictionary in shouts:
-			var b := UIFactory.make_button(str(sh["label"]), sh["col"], 48, 16)
-			b.custom_minimum_size = Vector2(140, 48)
+			var b := UIFactory.make_button(str(sh["label"]), sh["col"], 50, 15)
+			b.custom_minimum_size = Vector2(146, 50)
 			b.pressed.connect(func() -> void:
 				AudioManager.play_sfx("sfx_whistle")
 				if int(sh["m"]) >= 0:
@@ -496,7 +547,7 @@ func _build_hud() -> void:
 						if p.team_id == 0:
 							p.current_stamina = minf(100.0, p.current_stamina + 25.0)
 							p.show_bubble("ลุยเลย!", Color(0.5, 1.0, 0.6), 1.3)
-					_show_banner("ตะโกนปลุกใจข้างสนาม! ลูกทีมฮึกเหิมขึ้น!", 1.6)
+					_show_banner("โค้ชตะโกนปลุกใจ! ลูกทีมฮึกเหิมขึ้น!", 1.6)
 			)
 			_coach_bar.add_child(b)
 
@@ -508,15 +559,15 @@ func _build_hud() -> void:
 		_bench_panel.anchor_right = 0.5
 		_bench_panel.anchor_top = 1.0
 		_bench_panel.anchor_bottom = 1.0
-		_bench_panel.offset_left = -290
-		_bench_panel.offset_right = 290
-		_bench_panel.offset_top = -104
+		_bench_panel.offset_left = -300
+		_bench_panel.offset_right = 300
+		_bench_panel.offset_top = -106
 		_bench_panel.offset_bottom = -14
 		root_box.add_child(_bench_panel)
 		var bv := VBoxContainer.new()
 		_bench_panel.add_child(bv)
 		bv.add_child(UIFactory.make_label("โค้ชจับคุณนั่งสำรอง! (ความสัมพันธ์โค้ชหรือความฟิตต่ำ) — จะได้ลงนาที 60'", 15, Color(1.0, 0.85, 0.55), HORIZONTAL_ALIGNMENT_CENTER))
-		var sub_fast := UIFactory.make_button("เร่งเวลาถึงนาทีเปลี่ยนตัวลงสนาม (60')", UIFactory.COL_GOLD, 40, 15)
+		var sub_fast := UIFactory.make_button("เร่งเวลาถึงนาทีเปลี่ยนตัวลงสนาม (60')", UIFactory.COL_GOLD, 42, 15)
 		sub_fast.pressed.connect(func() -> void:
 			_elapsed = maxf(_elapsed, _match_seconds_total * 0.65)
 		)
@@ -534,11 +585,24 @@ func _build_hud() -> void:
 	_banner_lbl.visible = false
 	root_box.add_child(_banner_lbl)
 
-	# Mobile Touch Controls (only in Player mode)
+	# Player Mode Controls: Touch Controls on Mobile vs Crisp Key Hints on PC!
 	if role_str == "player":
 		_touch_ui = TouchControlsOverlay.new()
 		_touch_ui.control_mode = "match"
 		add_child(_touch_ui)
+		if EditionConfig.is_pc_extended() and not EditionConfig.should_show_touch_controls():
+			var pc_keys := PanelContainer.new()
+			pc_keys.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.04, 0.06, 0.11, 0.80), Color(0.24, 0.30, 0.42, 0.6), 8, 6, false))
+			pc_keys.anchor_left = 0.5
+			pc_keys.anchor_right = 0.5
+			pc_keys.anchor_top = 1.0
+			pc_keys.anchor_bottom = 1.0
+			pc_keys.offset_left = -280
+			pc_keys.offset_right = 280
+			pc_keys.offset_top = -38
+			pc_keys.offset_bottom = 0
+			pc_keys.add_child(UIFactory.make_label("[WASD] วิ่ง  •  [J/Space] ส่ง/แย่ง  •  [K ค้าง] ยิง  •  [Q] ขอบอล  •  [Shift] สปรินต์", 13, UIFactory.COL_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+			root_box.add_child(pc_keys)
 
 	_update_scoreboard_text()
 
@@ -874,6 +938,8 @@ func _on_goal_scored(side: int) -> void:
 	var scorer: HD2DFootballer = _ball.last_touch_player as HD2DFootballer
 	var scorer_name: String = scorer.display_name if is_instance_valid(scorer) else "นักเตะ"
 	if side == 1:
+		if _meta_overlay:
+			_meta_overlay.trigger_flash(UIFactory.COL_GOLD, 0.50)
 		if _is_home:
 			_score_home += 1
 		else:
@@ -886,6 +952,8 @@ func _on_goal_scored(side: int) -> void:
 				_player_assists += 1
 			_show_banner("GOAL!! %s ยิงให้ทีมขึ้นนำ!" % scorer_name, 2.0)
 	else:
+		if _meta_overlay:
+			_meta_overlay.trigger_flash(UIFactory.COL_RED, 0.42)
 		if _is_home:
 			_score_away += 1
 		else:
@@ -923,12 +991,41 @@ func _update_scoreboard_text() -> void:
 func _update_live_hud() -> void:
 	if _stamina_bar and is_instance_valid(_user_player):
 		_stamina_bar.value = _user_player.current_stamina
+		if _meta_overlay:
+			_meta_overlay.set_match_fatigue(_user_player.current_stamina)
 	if _charge_bar:
 		_charge_bar.value = _shot_charge
+
+	# Update 3D Spatial Aim Arrow & 6-Dot Shot Trajectory Arc!
+	var user_has_ball: bool = is_instance_valid(_user_player) and _ball.owner_player == _user_player
+	if _aim_arrow:
+		_aim_arrow.visible = user_has_ball
+		if user_has_ball:
+			var fdir: Vector3 = _user_player.facing_dir.normalized()
+			_aim_arrow.global_position = _user_player.global_position + fdir * 1.35 + Vector3(0, 0.12, 0)
+			_aim_arrow.rotation = Vector3(PI * 0.5, atan2(fdir.x, fdir.z), 0.0)
+	for i in range(_arc_dots.size()):
+		var dot: MeshInstance3D = _arc_dots[i]
+		if user_has_ball and _is_charging_shot:
+			dot.visible = true
+			var t: float = float(i + 1) * 0.11
+			var power: float = 13.5 + (_shot_charge / 100.0) * 11.5
+			var loft: float = 2.8 + (_shot_charge / 100.0) * 4.4
+			var aim: Vector3 = _user_player.facing_dir.normalized()
+			var p0: Vector3 = _ball.global_position
+			var pos_t := Vector3(
+				p0.x + aim.x * power * t,
+				maxf(0.18, p0.y + loft * t - 0.5 * HD2DBall.GRAVITY * t * t),
+				p0.z + aim.z * power * t
+			)
+			dot.global_position = pos_t
+		else:
+			dot.visible = false
+
 	if _analytics_lbl:
 		var tot_p: float = maxf(0.1, _poss_us_time + _poss_them_time)
 		var our_pct: int = int(round((_poss_us_time / tot_p) * 100.0))
-		_analytics_lbl.text = "PC Analytics (FM Style)\nครองบอล: %d%% vs %d%%\nโอกาสยิง: %d vs %d\nส่งบอลสำเร็จ: %d\nเพื่อนเมินไม่ส่งให้: %d" % [
+		_analytics_lbl.text = "PC Match Analytics (FM Style)\nครองบอล: %d%% vs %d%%\nโอกาสยิง: %d vs %d\nส่งบอลสำเร็จ: %d\nเพื่อนเมินไม่ส่งให้: %d" % [
 			our_pct, 100 - our_pct, _shots_us, _shots_them, _passes_us, _refused_passes
 		]
 
@@ -936,7 +1033,6 @@ func _update_live_hud() -> void:
 func _fast_finish_match() -> void:
 	if _match_over:
 		return
-	# Simulate remaining portion fairly based on club strengths & tactical bonus
 	var rem_frac: float = clampf(1.0 - (_elapsed / _match_seconds_total), 0.0, 1.0)
 	if rem_frac > 0.1:
 		var rng := RandomNumberGenerator.new()
@@ -974,6 +1070,9 @@ func _finish_match() -> void:
 
 
 func _show_fulltime_overlay(res: Dictionary, analytics: Dictionary) -> void:
+	var role_str: String = str(_ctx.get("role", "player"))
+	var accent: Color = UIFactory.get_role_accent(role_str)
+
 	_result_overlay = ColorRect.new()
 	_result_overlay.color = Color(0.03, 0.05, 0.09, 0.84)
 	_result_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -984,28 +1083,46 @@ func _show_fulltime_overlay(res: Dictionary, analytics: Dictionary) -> void:
 	_result_overlay.add_child(center)
 
 	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(580, 380)
-	card.add_theme_stylebox_override("panel", UIFactory.make_panel_style(UIFactory.COL_BG, UIFactory.COL_GOLD, 16, 22))
+	card.custom_minimum_size = Vector2(600, 390)
+	card.add_theme_stylebox_override("panel", UIFactory.make_panel_style(UIFactory.COL_BG, accent, 16, 22))
 	center.add_child(card)
+	UIFactory.animate_enter(card)
 
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 12)
 	card.add_child(v)
 
 	var status: String = "ชนะสวยสดงดงาม! (+3 แต้ม)" if bool(res.get("won", false)) else ("เสมอกันไป (+1 แต้ม)" if bool(res.get("drew", false)) else "พ่ายแพ้! (0 แต้ม)")
-	v.add_child(UIFactory.make_label("จบการแข่งขัน — " + status, 24, UIFactory.COL_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+	v.add_child(UIFactory.make_label("จบการแข่งขัน — " + status, 23, UIFactory.COL_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	v.add_child(UIFactory.make_label("%s  %d - %d  %s" % [res["home_name"], res["home_goals"], res["away_goals"], res["away_name"]], 28, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER))
-	v.add_child(UIFactory.make_label("ผลงานของคุณ: ยิง %d ประตู | แอสซิสต์ %d | เรตติ้ง %.1f | โบนัส +%d บาท" % [
-		res["player_goals"], res["player_assists"], res["rating"], res["bonus_cash"]
-	], 16, UIFactory.COL_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
 
-	var ana_txt: String = "สถิติหลังเกม: ครองบอล %d%% | ยิง %d - %d | จ่ายบอล %d | เพื่อนเมินไม่ส่งให้ %d ครั้ง" % [
+	if role_str == "player":
+		v.add_child(UIFactory.make_label("ผลงานนักเตะของคุณ: ยิง %d | แอสซิสต์ %d | เรตติ้ง %.1f | โบนัสส่วนตัว +%d บ." % [
+			res["player_goals"], res["player_assists"], res["rating"], res["bonus_cash"]
+		], 16, UIFactory.COL_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	elif role_str == "coach":
+		v.add_child(UIFactory.make_label("รายงานหลังเกมโหมดโค้ช: ความเชื่อมั่นจากบอร์ด %s | ครองบอล %d%%" % [
+			"เพิ่มขึ้น (+6)" if bool(res.get("won", false)) else "ถูกกดดัน!", analytics["possession_us"]
+		], 15, UIFactory.COL_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
+	else:
+		var club: Dictionary = GameState.get_current_club()
+		v.add_child(UIFactory.make_label("รายงานห้อง VIP บอร์ดบริหาร: งบสโมสร %d บ. | แฟนบอล %d%%" % [
+			int(club.get("club_cash", 0)), int(club.get("fan_loyalty", 50))
+		], 15, UIFactory.COL_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
+		var post_b := UIFactory.make_button("🔥 อัดฉีดโบนัสหลังเกมให้โค้ช & ทีม (-1,000 งบสโมสร)", UIFactory.COL_AMBER, 46, 15)
+		post_b.pressed.connect(func() -> void:
+			var r: Dictionary = GameState.pay_team_bonus()
+			post_b.text = str(r["message"])
+			post_b.disabled = true
+		)
+		v.add_child(post_b)
+
+	v.add_child(UIFactory.make_label("สถิติเกม: ครองบอล %d%% | ยิง %d - %d | จ่ายบอล %d | เพื่อนเมินไม่ส่งให้ %d ครั้ง" % [
 		analytics["possession_us"], analytics["shots_us"], analytics["shots_them"], analytics["passes_us"], analytics["refused_passes"]
-	]
-	v.add_child(UIFactory.make_label(ana_txt, 15, UIFactory.COL_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	], 14, UIFactory.COL_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 
-	if int(analytics["refused_passes"]) > 0:
-		v.add_child(UIFactory.make_label("หมายเหตุ: เพื่อนร่วมทีมเมินส่งบอลให้คุณ %d ครั้งเพราะความสัมพันธ์ต่ำ! ลองไปคุยหรือซื้อของฝากที่เมืองดู" % int(analytics["refused_passes"]), 14, Color(1.0, 0.55, 0.45), HORIZONTAL_ALIGNMENT_CENTER))
+	if role_str == "player" and int(analytics["refused_passes"]) > 0:
+		v.add_child(UIFactory.make_label("หมายเหตุ: เพื่อนร่วมทีมเมินส่งบอลให้คุณ %d ครั้งเพราะ Trust ต่ำ! ลองไปคุยหรือซื้อของฝากที่เมืองดู" % int(analytics["refused_passes"]), 14, Color(1.0, 0.55, 0.45), HORIZONTAL_ALIGNMENT_CENTER))
 
 	var back_btn := UIFactory.make_button("กลับเข้าเมือง (ใช้ชีวิตประจำวันต่อ)", UIFactory.COL_GREEN, 54, 19)
 	back_btn.pressed.connect(func() -> void:
