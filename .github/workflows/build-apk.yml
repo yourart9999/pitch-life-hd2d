@@ -65,7 +65,9 @@ jobs:
           godot --headless --path . --import || true
           godot --headless --path . res://tests/verify_all.tscn
           for t in tests/unit/test_*.tscn; do
-            [ -f "$t" ] && godot --headless --path . "res://$t"
+            if [ -f "$t" ]; then
+              godot --headless --path . "res://$t"
+            fi
           done
 
       - name: Export Android APK & Windows PC Demo
