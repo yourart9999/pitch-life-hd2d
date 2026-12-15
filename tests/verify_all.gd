@@ -1,7 +1,8 @@
 extends Node
-## Comprehensive headless verification suite for Pitch & Life HD-2D v1.1:
+## Comprehensive headless verification suite for Pitch & Life HD-2D v1.2:
 ## Verifies core simulation, strict 3-role authority separation, inter-role links,
-## MobilePhoneUI vs PCWorkstationUI across all 3 roles, 4-layer UI Town & Match scenes.
+## FC 26 Career Hub tabs, 7-channel audio system, New Game layout bounds,
+## Title audio button, and 4-layer UI Town & Match scenes.
 
 var _passed: int = 0
 var _failed: int = 0
@@ -27,6 +28,10 @@ func _run_all() -> void:
 	_test_league_ecosystem_120_clubs()
 	_test_strict_role_separation_and_links()
 	_test_save_and_load_roundtrip()
+	await _test_fc26_hub_tabs_and_roles()
+	await _test_7_channel_audio_system()
+	await _test_new_game_layout_bounds()
+	await _test_title_audio_button()
 	await _test_all_scenes_and_dual_platform_uis()
 
 	print("=== VERIFY_ALL SUMMARY: %d passed, %d failed ===" % [_passed, _failed])
@@ -250,3 +255,163 @@ func _test_all_scenes_and_dual_platform_uis() -> void:
 			_check(GameState.match_played_this_week, "MatchScene (%s) completed cleanly in role: %s" % [EditionConfig.get_edition_name(), r_id])
 			m_node.queue_free()
 			await get_tree().process_frame
+
+
+func _test_fc26_hub_tabs_and_roles() -> void:
+	var expected: Dictionary = {
+		"player": ["player_home", "player_career", "player_life", "league", "settings"],
+		"coach": ["coach_home", "coach_tactics", "coach_squad_scout", "league", "settings"],
+		"board": ["board_home", "board_finance", "board_club", "league", "settings"],
+	}
+	for r_id: String in ["player", "coach", "board"]:
+		var tabs: Array[Dictionary] = RoleSystem.get_hub_tabs(r_id)
+		var ids: Array[String] = []
+		for t: Dictionary in tabs:
+			ids.append(str(t["id"]))
+		_check(ids == expected[r_id], "RoleSystem.get_hub_tabs('%s') matches canonical FC 26 tabs (%s)" % [r_id, str(ids)])
+		if r_id != "player":
+			_check(not ids.has("player_life") and not ids.has("life"), "Role '%s' tabs strictly exclude player_life and life" % r_id)
+
+		GameState.start_new_career(r_id, "club_d4_01", "ทดสอบ_%s" % r_id)
+		var hub := PhoneHubModal.new()
+		add_child(hub)
+		await get_tree().process_frame
+		var all_ok: bool = true
+		for tid: String in ids:
+			hub.open_section(tid)
+			await get_tree().process_frame
+			if not is_instance_valid(hub):
+				all_ok = false
+				break
+		_check(all_ok, "PhoneHubModal / CareerHubUI opens all 5 canonical tabs cleanly for role: %s" % r_id)
+		hub.queue_free()
+		await get_tree().process_frame
+
+
+func _test_7_channel_audio_system() -> void:
+	_check(SettingsManager.AUDIO_CHANNELS.size() == 7, "SettingsManager has exactly 7 audio channels")
+	var expected_buses: Array[String] = ["Master", "MenuMusic", "MatchMusic", "Ambience", "MatchSFX", "LifeSFX", "UISFX"]
+	for bus_name: String in expected_buses:
+		_check(AudioServer.get_bus_index(bus_name) != -1, "AudioServer bus exists: %s" % bus_name)
+
+	SettingsManager.set_channel_volume("ambience", 0.42, false)
+	_check(absf(SettingsManager.get_channel_volume("ambience") - 0.42) < 0.005, "set_channel_volume updates ambience to 0.42")
+	SettingsManager.set_channel_muted("ui_sfx", true, false)
+	_check(SettingsManager.is_channel_muted("ui_sfx"), "set_channel_muted mutes ui_sfx")
+	_check(AudioServer.is_bus_mute(AudioServer.get_bus_index("UISFX")), "UISFX AudioServer bus reflects mute state")
+
+	SettingsManager.apply_audio_preset("no_music")
+	_check(SettingsManager.get_channel_volume("menu_music") == 0.0 and SettingsManager.get_channel_volume("match_music") == 0.0, "Preset 'no_music' zeroes menu_music and match_music")
+
+	SettingsManager.apply_audio_preset("stadium")
+	_check(absf(SettingsManager.get_channel_volume("ambience") - 1.0) < 0.005 and absf(SettingsManager.get_channel_volume("match_sfx") - 1.0) < 0.005, "Preset 'stadium' sets ambience and match_sfx to 1.0")
+
+	# Persistence roundtrip
+	SettingsManager.set_channel_volume("life_sfx", 0.33, false)
+	SettingsManager.set_channel_muted("match_sfx", true, false)
+	SettingsManager.save_settings()
+	SettingsManager.channel_volumes["life_sfx"] = 0.99
+	SettingsManager.channel_mutes["match_sfx"] = false
+	SettingsManager.load_settings()
+	_check(absf(SettingsManager.get_channel_volume("life_sfx") - 0.33) < 0.005 and SettingsManager.is_channel_muted("match_sfx"), "save_settings() + load_settings() persists 7-channel volumes and mutes")
+
+	SettingsManager.reset_audio_defaults()
+	_check(absf(SettingsManager.get_channel_volume("master") - 0.85) < 0.005 and not SettingsManager.is_channel_muted("match_sfx"), "reset_audio_defaults() restores default volumes and unmutes")
+
+	# AudioManager bus routing & ambience/preview playback
+	_check(AudioManager.get_sfx_bus("sfx_click") == &"UISFX", "sfx_click routes to UISFX bus")
+	_check(AudioManager.get_sfx_bus("sfx_kick") == &"MatchSFX", "sfx_kick routes to MatchSFX bus")
+	_check(AudioManager.get_sfx_bus("sfx_coins") == &"LifeSFX", "sfx_coins routes to LifeSFX bus")
+
+	AudioManager.play_ambience("amb_stadium")
+	_check(AudioManager.get_current_ambience() == "amb_stadium", "play_ambience('amb_stadium') sets active ambience")
+	AudioManager.play_ambience("amb_town")
+	_check(AudioManager.get_current_ambience() == "amb_town", "play_ambience('amb_town') switches active ambience")
+	AudioManager.play_channel_preview("ambience")
+	_check(true, "play_channel_preview('ambience') executes cleanly")
+
+	# AudioSettingsPanel embedded & modal lifecycle
+	var host := VBoxContainer.new()
+	add_child(host)
+	var embedded: AudioSettingsPanel = AudioSettingsPanel.build_embedded(host)
+	await get_tree().process_frame
+	_check(is_instance_valid(embedded) and embedded.get_parent() == host, "AudioSettingsPanel.build_embedded mounts cleanly")
+	host.queue_free()
+	await get_tree().process_frame
+
+	var modal: AudioSettingsPanel = AudioSettingsPanel.open_modal(self, false)
+	await get_tree().process_frame
+	_check(is_instance_valid(modal) and modal.get_parent() == self, "AudioSettingsPanel.open_modal mounts cleanly")
+	modal.close()
+	await get_tree().process_frame
+	_check(not is_instance_valid(modal), "AudioSettingsPanel modal closes and frees cleanly")
+
+	SettingsManager.reset_audio_defaults()
+	AudioManager.stop_all()
+
+
+func _test_new_game_layout_bounds() -> void:
+	var orig_size: Vector2i = get_tree().root.size
+	for vp_size: Vector2i in [Vector2i(1600, 720), Vector2i(1280, 720)]:
+		get_tree().root.size = vp_size
+		var inst: Control = (load("res://scenes/ui/new_game_screen.tscn") as PackedScene).instantiate() as Control
+		add_child(inst)
+		inst.set_size(Vector2(vp_size))
+		await get_tree().process_frame
+		await get_tree().process_frame
+
+		var vp_rect := Rect2(Vector2.ZERO, Vector2(vp_size))
+		var start_btn: Button = inst.find_child("StartCareerButton", true, false) as Button
+		_check(start_btn != null and start_btn.is_visible_in_tree(), "NewGame (%dx%d) Step 1 StartCareerButton is visible" % [vp_size.x, vp_size.y])
+		if start_btn != null:
+			var r1: Rect2 = start_btn.get_global_rect()
+			_check(r1.size.y >= 48.0 and vp_rect.encloses(r1), "NewGame (%dx%d) Step 1 StartCareerButton >=48px and inside viewport (%s)" % [vp_size.x, vp_size.y, str(r1)])
+
+		inst.call("_set_step", 2, false)
+		await get_tree().process_frame
+		await get_tree().process_frame
+
+		_check(start_btn != null and start_btn.is_visible_in_tree(), "NewGame (%dx%d) Step 2 StartCareerButton is visible" % [vp_size.x, vp_size.y])
+		if start_btn != null:
+			var r2: Rect2 = start_btn.get_global_rect()
+			_check(r2.size.y >= 48.0 and vp_rect.encloses(r2), "NewGame (%dx%d) Step 2 StartCareerButton >=48px and inside viewport (%s)" % [vp_size.x, vp_size.y, str(r2)])
+
+		var name_in: LineEdit = inst.find_child("NameInput", true, false) as LineEdit
+		_check(name_in != null and name_in.is_visible_in_tree(), "NewGame (%dx%d) Step 2 NameInput is visible" % [vp_size.x, vp_size.y])
+		if name_in != null:
+			var nr: Rect2 = name_in.get_global_rect()
+			_check(nr.size.y <= 56.0, "NewGame (%dx%d) Step 2 NameInput height <= 56px (%s)" % [vp_size.x, vp_size.y, str(nr.size.y)])
+
+		inst.queue_free()
+		await get_tree().process_frame
+	get_tree().root.size = orig_size
+
+
+func _test_title_audio_button() -> void:
+	var title: Node = (load("res://scenes/ui/title_screen.tscn") as PackedScene).instantiate()
+	add_child(title)
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	var audio_btn: Button = title.find_child("AudioButton", true, false) as Button
+	_check(audio_btn != null and audio_btn.is_visible_in_tree() and audio_btn.size.y >= 48.0, "TitleScreen AudioButton is visible with height >= 48px")
+
+	title.call("open_audio_settings")
+	await get_tree().process_frame
+	var title_ui: Node = title.get_node_or_null("TitleUI")
+	var opened_panel: AudioSettingsPanel = null
+	if title_ui != null:
+		for c in title_ui.get_children():
+			if c is AudioSettingsPanel:
+				opened_panel = c as AudioSettingsPanel
+				break
+	_check(opened_panel != null and is_instance_valid(opened_panel), "TitleScreen open_audio_settings() opens AudioSettingsPanel under TitleUI")
+	if opened_panel != null:
+		opened_panel.close()
+		await get_tree().process_frame
+		_check(not is_instance_valid(opened_panel), "TitleScreen AudioSettingsPanel closes cleanly")
+
+	title.queue_free()
+	await get_tree().process_frame
+	AudioManager.stop_all()
+

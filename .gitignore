@@ -1,5 +1,7 @@
 .godot/
 build/
+.agents/
+__pycache__/
 *.import
 *.translation
 .DS_Store

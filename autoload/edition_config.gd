@@ -1,5 +1,5 @@
 extends Node
-## Dual-edition configuration (FM26 Mobile vs PC Extended architecture).
+## Adaptive platform edition configuration (Mobile APK vs PC Extended).
 ## Single codebase: Android APK runs streamlined Mobile Edition by default;
 ## PC runs Extended Edition with deeper tactics, analytics, contracts, and HUD.
 
@@ -54,7 +54,7 @@ func should_show_touch_controls() -> bool:
 	return is_mobile_edition()
 
 
-## Feature flags differentiating FM-style Mobile vs PC depth while keeping core identical
+## Feature flags differentiating Mobile vs PC tactical/club depth while keeping core identical
 func has_individual_instructions() -> bool:
 	return is_pc_extended()
 

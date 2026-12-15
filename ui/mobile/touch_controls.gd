@@ -5,6 +5,15 @@ extends CanvasLayer
 
 @export var control_mode: String = "town" # "town" | "match"
 
+const TOUCH_ACTIONS: Array[StringName] = [
+	&"action_interact",
+	&"action_sprint",
+	&"action_pass",
+	&"action_shoot",
+	&"action_call_ball",
+]
+
+var _margin: MarginContainer
 var _root: Control
 var _joystick: TouchJoystick
 var _btn_primary: Button
@@ -18,14 +27,38 @@ func _ready() -> void:
 	layer = 30
 	_build_ui()
 	_refresh_visibility()
-	EventBus.edition_changed.connect(func(_n: String) -> void: _refresh_visibility())
+	EventBus.edition_changed.connect(_on_edition_changed)
+
+
+func _exit_tree() -> void:
+	reset_inputs()
+	if has_node("/root/EventBus") and EventBus.edition_changed.is_connected(_on_edition_changed):
+		EventBus.edition_changed.disconnect(_on_edition_changed)
+
+
+func _on_edition_changed(_edition_name: String) -> void:
+	_refresh_visibility()
+
+
+func reset_inputs() -> void:
+	if is_instance_valid(_joystick):
+		_joystick.release_stick()
+	for act: StringName in TOUCH_ACTIONS:
+		if Input.is_action_pressed(act):
+			Input.action_release(act)
 
 
 func _build_ui() -> void:
+	_margin = MarginContainer.new()
+	_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UIFactory.apply_safe_area_margin(_margin, 8)
+	add_child(_margin)
+
 	_root = Control.new()
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_root)
+	_margin.add_child(_root)
 
 	# Left Touch Joystick Zone (generous thumb hit area)
 	_joystick = TouchJoystick.new()
@@ -33,10 +66,10 @@ func _build_ui() -> void:
 	_joystick.anchor_top = 1.0
 	_joystick.anchor_right = 0.0
 	_joystick.anchor_bottom = 1.0
-	_joystick.offset_left = 26
-	_joystick.offset_top = -236
-	_joystick.offset_right = 246
-	_joystick.offset_bottom = -16
+	_joystick.offset_left = 18
+	_joystick.offset_top = -228
+	_joystick.offset_right = 238
+	_joystick.offset_bottom = -8
 	_root.add_child(_joystick)
 
 	# Right Ergonomic Action Buttons Cluster
@@ -45,10 +78,10 @@ func _build_ui() -> void:
 	right_box.anchor_top = 1.0
 	right_box.anchor_right = 1.0
 	right_box.anchor_bottom = 1.0
-	right_box.offset_left = -280
-	right_box.offset_top = -235
-	right_box.offset_right = -20
-	right_box.offset_bottom = -15
+	right_box.offset_left = -272
+	right_box.offset_top = -228
+	right_box.offset_right = -12
+	right_box.offset_bottom = -8
 	right_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(right_box)
 
@@ -109,5 +142,10 @@ func _wire_action(btn: Button, action_name: StringName) -> void:
 
 
 func _refresh_visibility() -> void:
-	if _root:
-		_root.visible = EditionConfig.should_show_touch_controls()
+	var show_touch: bool = EditionConfig.should_show_touch_controls()
+	if not show_touch:
+		reset_inputs()
+	if _margin:
+		_margin.visible = show_touch
+	elif _root:
+		_root.visible = show_touch

@@ -7,12 +7,15 @@ var _orbit_angle: float = 0.0
 var _edition_btn: Button
 var _gfx_btn: Button
 var _continue_btn: Button
+var _new_btn: Button
+var _ui_layer: CanvasLayer
 
 
 func _ready() -> void:
 	_build_3d_backdrop()
 	_build_ui()
 	AudioManager.play_bgm("bgm_title")
+	AudioManager.play_ambience("amb_stadium")
 
 
 func _build_3d_backdrop() -> void:
@@ -125,62 +128,78 @@ func _process(delta: float) -> void:
 
 func _build_ui() -> void:
 	var cl := CanvasLayer.new()
+	cl.name = "TitleUI"
 	add_child(cl)
+	_ui_layer = cl
+
+	# Left-to-right dark gradient so the menu stays readable over the stadium
+	var grad_tex := GradientTexture2D.new()
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.03, 0.05, 0.10, 0.96))
+	grad.set_color(1, Color(0.03, 0.05, 0.10, 0.0))
+	grad_tex.gradient = grad
+	grad_tex.fill_from = Vector2(0.0, 0.5)
+	grad_tex.fill_to = Vector2(1.0, 0.5)
+	var shade := TextureRect.new()
+	shade.texture = grad_tex
+	shade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	shade.stretch_mode = TextureRect.STRETCH_SCALE
+	shade.anchor_right = 0.72
+	shade.anchor_bottom = 1.0
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cl.add_child(shade)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	UIFactory.apply_safe_area_margin(margin, 24)
+	UIFactory.apply_safe_area_margin(margin, 28)
 	cl.add_child(margin)
 
-	var center := CenterContainer.new()
-	margin.add_child(center)
+	var rail := VBoxContainer.new()
+	rail.custom_minimum_size.x = 440
+	rail.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	rail.alignment = BoxContainer.ALIGNMENT_CENTER
+	rail.add_theme_constant_override("separation", 12)
+	margin.add_child(rail)
 
-	var card := PanelContainer.new()
-	card.custom_minimum_size = Vector2(580, 450)
-	card.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.05, 0.08, 0.14, 0.90), UIFactory.COL_GOLD, 20, 26))
-	center.add_child(card)
-	UIFactory.animate_enter(card)
+	var logo := UIFactory.make_label("PITCH & LIFE", 44, UITokens.COL_GOLD)
+	logo.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.06))
+	logo.add_theme_constant_override("outline_size", 6)
+	rail.add_child(logo)
+	rail.add_child(UIFactory.make_label("สนามชีวิต HD-2D", UITokens.FONT_H2, UITokens.TEXT_PRIMARY))
+	rail.add_child(UIFactory.make_body_label("เลือกเป็น นักเตะ • โค้ช • บอร์ดบริหาร ในลีก 6 ดิวิชั่น 120 สโมสร", UITokens.FONT_SUB, UITokens.TEXT_MUTED))
 
-	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 14)
-	card.add_child(v)
+	var spacer := Control.new()
+	spacer.custom_minimum_size.y = 8
+	rail.add_child(spacer)
 
-	v.add_child(UIFactory.make_label("PITCH & LIFE HD-2D", 38, UIFactory.COL_GOLD, HORIZONTAL_ALIGNMENT_CENTER))
-	v.add_child(UIFactory.make_label("สนามชีวิตฟุตบอล 2.5D — 3 บทบาทแยกอำนาจชัดเจน (นักเตะ • โค้ช • บอร์ด)\n6 ดิวิชั่น 120 สโมสร • 10 เมือง • ชีวิตประจำวัน & ความสัมพันธ์", 15, UIFactory.COL_TEXT, HORIZONTAL_ALIGNMENT_CENTER))
-
-	var new_btn := UIFactory.make_button("⚽ เริ่มอาชีพใหม่ (เลือกบทบาท & สโมสร)", UIFactory.COL_GREEN, 56, 20)
-	new_btn.pressed.connect(func() -> void:
+	_new_btn = UIFactory.make_button("เริ่มอาชีพใหม่", UITokens.COL_SUCCESS, 64, 22, "play")
+	_new_btn.name = "NewCareerButton"
+	_new_btn.pressed.connect(func() -> void:
 		AudioManager.play_sfx("sfx_click")
 		get_tree().change_scene_to_file("res://scenes/ui/new_game_screen.tscn")
 	)
-	v.add_child(new_btn)
+	rail.add_child(_new_btn)
 
-	_continue_btn = UIFactory.make_button("▶ เล่นต่อจากเซฟล่าสุด", UIFactory.COL_BLUE, 52, 18)
+	_continue_btn = UIFactory.make_button("เล่นต่อจากเซฟล่าสุด", UITokens.COL_INFO, 56, 18, "save")
+	_continue_btn.name = "ContinueButton"
 	_continue_btn.disabled = not SaveManager.has_save()
 	_continue_btn.pressed.connect(func() -> void:
 		AudioManager.play_sfx("sfx_click")
 		if SaveManager.load_game():
 			get_tree().change_scene_to_file("res://scenes/town/town_scene.tscn")
 	)
-	v.add_child(_continue_btn)
+	rail.add_child(_continue_btn)
 
-	# Dual-Edition Switcher & Graphics Preset Row
+	var audio_btn := UIFactory.make_button("ตั้งค่าเสียง (7 หมวด)", UITokens.BG_ELEVATED.lightened(0.1), 52, 17, "audio")
+	audio_btn.name = "AudioButton"
+	audio_btn.pressed.connect(open_audio_settings)
+	rail.add_child(audio_btn)
+
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
-	v.add_child(row)
+	rail.add_child(row)
 
-	_edition_btn = UIFactory.make_button("UI แพลตฟอร์ม: " + EditionConfig.get_edition_name(), Color(0.42, 0.28, 0.72), 48, 15)
-	_edition_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_edition_btn.pressed.connect(func() -> void:
-		AudioManager.play_sfx("sfx_click")
-		var next_ed: EditionConfig.Edition = EditionConfig.Edition.PC_EXTENDED if EditionConfig.is_mobile_edition() else EditionConfig.Edition.MOBILE
-		EditionConfig.set_edition(next_ed)
-		SettingsManager.save_settings()
-		_edition_btn.text = "UI แพลตฟอร์ม: " + EditionConfig.get_edition_name()
-	)
-	row.add_child(_edition_btn)
-
-	_gfx_btn = UIFactory.make_button("กราฟิก: " + SettingsManager.get_graphics_name(), Color(0.24, 0.34, 0.48), 48, 15)
+	_gfx_btn = UIFactory.make_button("กราฟิก: " + SettingsManager.get_graphics_name(), UITokens.BG_ELEVATED.lightened(0.1), 48, 14, "settings")
 	_gfx_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_gfx_btn.pressed.connect(func() -> void:
 		AudioManager.play_sfx("sfx_click")
@@ -189,4 +208,25 @@ func _build_ui() -> void:
 	)
 	row.add_child(_gfx_btn)
 
-	v.add_child(UIFactory.make_label("Demo v1.1 | แยก UI มือถือ (สมาร์ทโฟนแอป) vs PC (สถานีทำงาน FM26) + 4 เลเยอร์ UI ครบชุด", 13, UIFactory.COL_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+	_edition_btn = UIFactory.make_button(_edition_label(), UITokens.BG_ELEVATED.lightened(0.1), 48, 14)
+	_edition_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_edition_btn.pressed.connect(func() -> void:
+		AudioManager.play_sfx("sfx_click")
+		var next_ed: EditionConfig.Edition = EditionConfig.Edition.PC_EXTENDED if EditionConfig.is_mobile_edition() else EditionConfig.Edition.MOBILE
+		EditionConfig.set_edition(next_ed)
+		SettingsManager.save_settings()
+		_edition_btn.text = _edition_label()
+	)
+	row.add_child(_edition_btn)
+
+	rail.add_child(UIFactory.make_label("Demo v1.2", UITokens.FONT_CAPTION, UITokens.TEXT_MUTED))
+	UIFactory.animate_enter(rail)
+
+
+func _edition_label() -> String:
+	return "ปุ่มควบคุม: " + ("จอสัมผัส" if EditionConfig.is_mobile_edition() else "คีย์บอร์ด")
+
+
+func open_audio_settings() -> void:
+	AudioManager.play_sfx("sfx_click")
+	AudioSettingsPanel.open_modal(_ui_layer)

@@ -194,3 +194,129 @@ static func process_season_promotion_relegation(clubs: Array[Dictionary]) -> Dic
 		"relegated": relegated_ids,
 		"champions": champions,
 	}
+
+
+static func compute_season_prize_money(division: int, final_rank: int) -> int:
+	var div_idx: int = clampi(division, 1, WorldData.DIVISION_COUNT) - 1
+	var rank: int = clampi(final_rank, 1, WorldData.CLUBS_PER_DIVISION)
+	var div_pool: float = 48000.0 / pow(2.05, float(div_idx))
+	var rank_mult: float = 0.06
+	if rank == 1:
+		rank_mult = 1.00
+	elif rank == 2:
+		rank_mult = 0.78
+	elif rank == 3:
+		rank_mult = 0.64
+	elif rank <= 10:
+		rank_mult = 0.50 - float(rank - 4) * 0.04
+	elif rank <= 17:
+		rank_mult = 0.22 - float(rank - 11) * 0.02
+	return maxi(150, int(round(div_pool * rank_mult)))
+
+
+static func get_club_rank(clubs: Array[Dictionary], club_id: String, div_num: int = -1) -> int:
+	var target_div: int = div_num
+	if target_div <= 0:
+		for c: Dictionary in clubs:
+			if str(c["id"]) == club_id:
+				target_div = int(c["division"])
+				break
+	if target_div <= 0:
+		return -1
+	var table: Array[Dictionary] = get_division_standings(clubs, target_div)
+	for i in range(table.size()):
+		if str(table[i]["id"]) == club_id:
+			return i + 1
+	return -1
+
+
+static func get_club_standing_summary(clubs: Array[Dictionary], club_id: String) -> Dictionary:
+	var club: Dictionary = {}
+	for c: Dictionary in clubs:
+		if str(c["id"]) == club_id:
+			club = c
+			break
+	if club.is_empty():
+		return {}
+	var div_num: int = int(club["division"])
+	var table: Array[Dictionary] = get_division_standings(clubs, div_num)
+	var rank: int = 1
+	for i in range(table.size()):
+		if str(table[i]["id"]) == club_id:
+			rank = i + 1
+			break
+	var zone: String = "safe"
+	if rank <= 3:
+		zone = "promotion"
+	elif rank <= 10:
+		zone = "top_half"
+	elif rank >= 18:
+		zone = "relegation" if div_num < WorldData.DIVISION_COUNT else "bottom"
+	return {
+		"rank": rank,
+		"total_teams": table.size(),
+		"division": div_num,
+		"pts": int(club.get("pts", 0)),
+		"gd": int(club.get("gf", 0)) - int(club.get("ga", 0)),
+		"played": int(club.get("played", 0)),
+		"won": int(club.get("won", 0)),
+		"drawn": int(club.get("drawn", 0)),
+		"lost": int(club.get("lost", 0)),
+		"zone": zone,
+	}
+
+
+static func get_upcoming_fixtures_for_club(
+	fixtures: Dictionary,
+	div_num: int,
+	from_week: int,
+	club_id: String,
+	count: int = 4
+) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var start_w: int = maxi(1, from_week)
+	for w in range(start_w, ROUNDS_PER_SEASON + 1):
+		var fix: Dictionary = get_club_fixture_for_week(fixtures, div_num, w, club_id)
+		if not fix.is_empty():
+			var item: Dictionary = fix.duplicate()
+			item["week"] = w
+			out.append(item)
+			if out.size() >= count:
+				break
+	return out
+
+
+static func resolve_quick_sim_match(
+	home: Dictionary,
+	away: Dictionary,
+	is_user_home: bool,
+	tactical_bonus: Dictionary,
+	rng: RandomNumberGenerator,
+	extra_home_delta: int = 0
+) -> Dictionary:
+	## Non-mutating quick-sim helper for Board VIP Quick Sim.
+	## Does NOT call apply_match_result(); caller pipes result into GameState.complete_match().
+	var tac_delta: int = int(round((float(tactical_bonus.get("atk_mod", 0.0)) + float(tactical_bonus.get("def_mod", 0.0))) * 0.5))
+	var home_delta: int = (tac_delta if is_user_home else -tac_delta) + extra_home_delta
+	var score: Dictionary = simulate_single_match(home, away, rng, home_delta)
+	var hg: int = int(score["home_goals"])
+	var ag: int = int(score["away_goals"])
+	var my_g: int = hg if is_user_home else ag
+	var opp_g: int = ag if is_user_home else hg
+	var poss_mod: float = float(tactical_bonus.get("possession_mod", 0.0))
+	var base_poss: int = clampi(int(round(50.0 + float(int(home["strength"]) - int(away["strength"])) * 0.5 + (poss_mod * 100.0 if is_user_home else -poss_mod * 100.0))), 32, 68)
+	var rating: float = 7.4 if my_g > opp_g else (6.5 if my_g == opp_g else 5.4)
+	return {
+		"home_goals": hg,
+		"away_goals": ag,
+		"player_goals": 0,
+		"player_assists": 0,
+		"rating": rating,
+		"quick_sim": true,
+		"analytics": {
+			"quick_sim": true,
+			"possession": base_poss if is_user_home else (100 - base_poss),
+			"shots_home": maxi(hg + 2, rng.randi_range(4, 14)),
+			"shots_away": maxi(ag + 2, rng.randi_range(3, 13)),
+		},
+	}

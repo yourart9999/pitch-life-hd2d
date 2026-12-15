@@ -2,7 +2,7 @@ class_name WorldData
 extends RefCounted
 ## Static world database: 10 distinct fictional cities, 6 divisions x 20 clubs (120 clubs),
 ## housing tiers, food/equipment/home items, 12 gifts with preference tags, and 10 personality traits.
-## Note: No romance/girlfriend system by design — social circle focuses on family, coach, teammates, rivals, board, locals.
+## Social circle focuses strictly on family, coach, teammates, rivals, board, and town locals.
 
 const DIVISION_COUNT: int = 6
 const CLUBS_PER_DIVISION: int = 20
@@ -305,6 +305,10 @@ static func build_120_clubs() -> Array[Dictionary]:
 			var primary: Color = palette[(global_idx) % palette.size()]
 			var secondary: Color = Color(0.96, 0.96, 0.96) if primary.get_luminance() < 0.55 else Color(0.12, 0.14, 0.18)
 			var club_id: String = "club_d%d_%02d" % [div_num, i + 1]
+			var st_lv: int = maxi(1, 7 - div_num)
+			var tr_lv: int = clampi(5 - div_num, 1, 4)
+			var yt_lv: int = clampi(5 - div_num, 1, 4)
+			var md_lv: int = clampi(5 - div_num, 1, 4)
 			clubs.append({
 				"id": club_id,
 				"name": club_name,
@@ -317,7 +321,23 @@ static func build_120_clubs() -> Array[Dictionary]:
 				"debt": int(base_budget * 0.15) if (i % 3 == 0) else 0,
 				"weekly_wage_bill": base_wage * 6,
 				"player_weekly_wage": maxi(240, base_wage),
-				"stadium_level": maxi(1, 7 - div_num),
+				"stadium_level": st_lv,
+				"training_level": tr_lv,
+				"youth_level": yt_lv,
+				"medical_level": md_lv,
+				"facilities": {
+					"stadium": st_lv,
+					"training": tr_lv,
+					"youth": yt_lv,
+					"medical": md_lv,
+				},
+				"ticket_tier": "standard",
+				"sponsor_deal_id": "local_steady",
+				"season_objective": "top_half" if div_num <= 2 else ("promote" if div_num >= 5 else "top_half"),
+				"transfer_embargo": false,
+				"coach_style": "สมดุล & วินัยเกมรับ",
+				"coach_ovr": clampi(strength + 2, 42, 92),
+				"coach_weekly_wage": maxi(260, int(round(float(base_wage) * 1.35))),
 				"fan_loyalty": rng.randi_range(45, 85),
 				"primary_color": primary.to_html(false),
 				"secondary_color": secondary.to_html(false),
@@ -340,3 +360,326 @@ static func build_120_clubs() -> Array[Dictionary]:
 			clubs[start + i + 1]["rival_id"] = clubs[start + i]["id"]
 
 	return clubs
+
+
+static func get_facilities() -> Array[Dictionary]:
+	return [
+		{
+			"id": "stadium",
+			"club_field": "stadium_level",
+			"name": "สนามแข่งขัน",
+			"max_level": 6,
+			"base_cost": 3500,
+			"weekly_upkeep_per_level": 260,
+			"effect_key": "ticket_capacity_mult",
+			"effect_per_level": 0.22,
+			"fan_bonus": 10,
+			"coach_respect": 10,
+			"icon_key": "stadium",
+			"desc": "เพิ่มความจุ รายได้ตั๋วนัดเหย้า ศรัทธาแฟนบอล และภาพลักษณ์สโมสร",
+		},
+		{
+			"id": "training",
+			"club_field": "training_level",
+			"name": "ศูนย์ฝึกซ้อม",
+			"max_level": 5,
+			"base_cost": 2800,
+			"weekly_upkeep_per_level": 140,
+			"effect_key": "training_gain_mult",
+			"effect_per_level": 0.15,
+			"fan_bonus": 2,
+			"coach_respect": 8,
+			"icon_key": "train",
+			"desc": "ยกระดับประสิทธิภาพการซ้อมทั้งนักเตะและโค้ช พร้อมเสริมพลังทีม",
+		},
+		{
+			"id": "youth",
+			"club_field": "youth_level",
+			"name": "อะคาเดมี่เยาวชน",
+			"max_level": 5,
+			"base_cost": 2400,
+			"weekly_upkeep_per_level": 120,
+			"effect_key": "youth_ovr_bonus",
+			"effect_per_level": 0.15,
+			"fan_bonus": 6,
+			"coach_respect": 6,
+			"icon_key": "scout",
+			"desc": "ปั้นดาวรุ่งขึ้นชุดใหญ่ค่าพลังสูงขึ้นทุกจบฤดูกาล (+3 OVR ต่อระดับ)",
+		},
+		{
+			"id": "medical",
+			"club_field": "medical_level",
+			"name": "ศูนย์วิทยาศาสตร์การกีฬาและการแพทย์",
+			"max_level": 5,
+			"base_cost": 2600,
+			"weekly_upkeep_per_level": 110,
+			"effect_key": "stamina_recovery_mult",
+			"effect_per_level": 0.12,
+			"fan_bonus": 2,
+			"coach_respect": 6,
+			"icon_key": "heart",
+			"desc": "ลดความล้าและเร่งฟื้นฟูร่างกายนักเตะและทีมหลังซ้อม/หลังแข่ง",
+		},
+	]
+
+
+static func get_facility_by_id(facility_key: String) -> Dictionary:
+	for fac: Dictionary in get_facilities():
+		if str(fac["id"]) == facility_key:
+			return fac
+	return {}
+
+
+static func get_facility_upgrade_cost(facility_key: String, current_level: int) -> int:
+	var fac: Dictionary = get_facility_by_id(facility_key)
+	if fac.is_empty():
+		return 0
+	return int(fac["base_cost"]) * maxi(1, current_level)
+
+
+static func get_facility_effect_multiplier(facility_key: String, level: int) -> float:
+	var fac: Dictionary = get_facility_by_id(facility_key)
+	if fac.is_empty():
+		return 1.0
+	return 1.0 + float(maxi(1, level) - 1) * float(fac["effect_per_level"])
+
+
+static func get_sponsor_deals() -> Array[Dictionary]:
+	return [
+		{
+			"id": "local_steady",
+			"name": "สปอนเซอร์ท้องถิ่น (มั่นคง)",
+			"desc": "รายรับสม่ำเสมอไม่มีค่าปรับ เหมาะกับทีมที่ต้องการความมั่นคงระยะยาว",
+			"base_mult": 1.00,
+			"signing_bonus_base": 800,
+			"bonus_condition": "top_half",
+			"bonus_max_rank": 10,
+			"bonus_weekly_pct": 0.10,
+			"penalty_condition": "none",
+			"penalty_min_rank": 99,
+			"penalty_weekly_pct": 0.00,
+			"win_bonus_pct": 0.08,
+			"loss_penalty_pct": 0.00,
+			"fan_delta_on_sign": 4,
+		},
+		{
+			"id": "regional_growth",
+			"name": "พันธมิตรภูมิภาค (โบนัสผลงาน)",
+			"desc": "ฐานจ่ายสูงขึ้นพร้อมโบนัสชนะและท็อป 6 แต่มีบทลงโทษเมื่อแพ้หรือตกท้ายตาราง",
+			"base_mult": 1.18,
+			"signing_bonus_base": 1800,
+			"bonus_condition": "top_6",
+			"bonus_max_rank": 6,
+			"bonus_weekly_pct": 0.22,
+			"penalty_condition": "bottom_5",
+			"penalty_min_rank": 16,
+			"penalty_weekly_pct": 0.18,
+			"win_bonus_pct": 0.24,
+			"loss_penalty_pct": 0.14,
+			"fan_delta_on_sign": 2,
+		},
+		{
+			"id": "national_megabrand",
+			"name": "แบรนด์ระดับชาติ (เสี่ยงสูง-จ่ายหนัก)",
+			"desc": "เงินก้อนโตและโบนัสท็อป 3 สูงสุด แต่โดนหักหนักหากแพ้หรือหลุดครึ่งบน",
+			"base_mult": 1.42,
+			"signing_bonus_base": 3600,
+			"bonus_condition": "top_3",
+			"bonus_max_rank": 3,
+			"bonus_weekly_pct": 0.35,
+			"penalty_condition": "outside_top_10",
+			"penalty_min_rank": 11,
+			"penalty_weekly_pct": 0.30,
+			"win_bonus_pct": 0.35,
+			"loss_penalty_pct": 0.28,
+			"fan_delta_on_sign": -2,
+		},
+	]
+
+
+static func get_sponsor_deal_by_id(deal_id: String, fallback_default: bool = false) -> Dictionary:
+	var deals: Array[Dictionary] = get_sponsor_deals()
+	for d: Dictionary in deals:
+		if str(d["id"]) == deal_id:
+			return d
+	if fallback_default and not deals.is_empty():
+		return deals[0]
+	return {}
+
+
+static func get_ticket_tiers() -> Array[Dictionary]:
+	return [
+		{
+			"id": "low",
+			"index": 0,
+			"name": "ราคาประหยัด",
+			"price_baht": 80,
+			"attendance_mult": 1.22,
+			"revenue_mult": 0.82,
+			"fan_loyalty_delta": 3,
+			"home_atmosphere_bonus": 1,
+			"desc": "ดึงแฟนบอลแน่นสนาม (+3 ศรัทธา/นัดเหย้า) รายรับตั๋วลดลงเล็กน้อย",
+		},
+		{
+			"id": "standard",
+			"index": 1,
+			"name": "ราคามาตรฐาน",
+			"price_baht": 150,
+			"attendance_mult": 1.00,
+			"revenue_mult": 1.00,
+			"fan_loyalty_delta": 0,
+			"home_atmosphere_bonus": 0,
+			"desc": "สมดุลระหว่างรายได้ตั๋วและความพึงพอใจแฟนบอล",
+		},
+		{
+			"id": "premium",
+			"index": 2,
+			"name": "ราคาพรีเมียม",
+			"price_baht": 260,
+			"attendance_mult": 0.78,
+			"revenue_mult": 1.28,
+			"fan_loyalty_delta": -4,
+			"home_atmosphere_bonus": -1,
+			"desc": "รายได้ต่อนัดเหย้าสูงสุด (+28%) แต่แฟนบอลไม่พอใจ (-4 ศรัทธา/นัดเหย้า)",
+		},
+	]
+
+
+static func get_ticket_tier_by_id(tier_or_idx: Variant) -> Dictionary:
+	var tiers: Array[Dictionary] = get_ticket_tiers()
+	if typeof(tier_or_idx) == TYPE_INT or typeof(tier_or_idx) == TYPE_FLOAT:
+		var idx: int = clampi(int(tier_or_idx), 0, tiers.size() - 1)
+		return tiers[idx]
+	var key: String = str(tier_or_idx).strip_edges().to_lower()
+	if key == "0":
+		return tiers[0]
+	if key == "1":
+		return tiers[1]
+	if key == "2":
+		return tiers[2]
+	for t: Dictionary in tiers:
+		if str(t["id"]) == key:
+			return t
+	return {}
+
+
+static func get_season_objectives() -> Array[Dictionary]:
+	return [
+		{
+			"id": "promote",
+			"name": "เลื่อนชั้น / ติดท็อป 3",
+			"eval_type": "rank",
+			"target_max_rank": 3,
+			"reward_cash_base": 6000,
+			"reward_fan_delta": 12,
+			"reward_board_trust": 18,
+			"fail_fan_delta": -8,
+			"fail_board_trust": -14,
+			"desc": "จบอันดับ 1–3 ของดิวิชั่นเพื่อเลื่อนชั้นหรือลุ้นแชมป์",
+		},
+		{
+			"id": "top_half",
+			"name": "จบครึ่งบนของตาราง (Top 10)",
+			"eval_type": "rank",
+			"target_max_rank": 10,
+			"reward_cash_base": 3500,
+			"reward_fan_delta": 7,
+			"reward_board_trust": 10,
+			"fail_fan_delta": -5,
+			"fail_board_trust": -10,
+			"desc": "รักษามาตรฐานทีมให้อยู่อันดับ 1–10 ของดิวิชั่น",
+		},
+		{
+			"id": "avoid_relegation",
+			"name": "อยู่รอดไม่ตกชั้น (อันดับ 1–17)",
+			"eval_type": "rank",
+			"target_max_rank": 17,
+			"reward_cash_base": 2000,
+			"reward_fan_delta": 4,
+			"reward_board_trust": 6,
+			"fail_fan_delta": -14,
+			"fail_board_trust": -20,
+			"desc": "ประคองทีมให้อยู่รอดปลอดภัยในดิวิชั่นเดิม",
+		},
+		{
+			"id": "profitable",
+			"name": "บริหารการเงินให้มีกำไร",
+			"eval_type": "finance",
+			"target_max_rank": 20,
+			"reward_cash_base": 4000,
+			"reward_fan_delta": 5,
+			"reward_board_trust": 15,
+			"fail_fan_delta": -6,
+			"fail_board_trust": -14,
+			"desc": "จบฤดูกาลด้วยเงินคลังสโมสรเป็นบวกและไม่ติดโทษห้ามซื้อตัว",
+		},
+	]
+
+
+static func get_season_objective_by_id(objective_id: String) -> Dictionary:
+	for obj: Dictionary in get_season_objectives():
+		if str(obj["id"]) == objective_id:
+			return obj
+	return {}
+
+
+static func get_player_positions() -> Array[Dictionary]:
+	return [
+		{
+			"id": "FW",
+			"name": "กองหน้า (FW)",
+			"short_name": "กองหน้า",
+			"desc": "จบสกอร์เฉียบคม สปีดจัดจ้าน เป็นความหวังทำประตูของทีม",
+			"stat_offsets": {"pace": 5, "shooting": 7, "passing": 0, "stamina": 1, "defending": -8},
+			"ovr_weights": {"pace": 0.28, "shooting": 0.36, "passing": 0.16, "stamina": 0.14, "defending": 0.06},
+			"match_objectives": [
+				{"id": "score_goal", "label": "ยิงประตูอย่างน้อย 1 ลูก", "target_key": "goals", "target_val": 1, "reward_cash": 120},
+				{"id": "high_rating", "label": "ทำเรตติ้งหลังเกม 7.2 ขึ้นไป", "target_key": "rating", "target_val": 7.2, "reward_cash": 100},
+			],
+		},
+		{
+			"id": "MF",
+			"name": "กองกลาง (MF)",
+			"short_name": "กองกลาง",
+			"desc": "คุมจังหวะแดนกลาง จ่ายบอลทะลุช่อง และวิ่งเชื่อมเกมได้ตลอด 90 นาที",
+			"stat_offsets": {"pace": 1, "shooting": 1, "passing": 7, "stamina": 5, "defending": 0},
+			"ovr_weights": {"pace": 0.16, "shooting": 0.16, "passing": 0.34, "stamina": 0.22, "defending": 0.12},
+			"match_objectives": [
+				{"id": "make_assist", "label": "ทำแอสซิสต์หรือยิงประตูอย่างน้อย 1 ครั้ง", "target_key": "goal_contrib", "target_val": 1, "reward_cash": 120},
+				{"id": "high_rating", "label": "ทำเรตติ้งหลังเกม 7.0 ขึ้นไป", "target_key": "rating", "target_val": 7.0, "reward_cash": 100},
+			],
+		},
+		{
+			"id": "DF",
+			"name": "กองหลัง (DF)",
+			"short_name": "กองหลัง",
+			"desc": "เข้าสกัดหนักแน่น อ่านเกมขาด และป้องกันแนวรับให้เหนียวแน่น",
+			"stat_offsets": {"pace": 0, "shooting": -7, "passing": 1, "stamina": 4, "defending": 8},
+			"ovr_weights": {"pace": 0.16, "shooting": 0.05, "passing": 0.15, "stamina": 0.20, "defending": 0.44},
+			"match_objectives": [
+				{"id": "solid_defense", "label": "ช่วยทีมเสียไม่เกิน 1 ประตู", "target_key": "max_conceded", "target_val": 1, "reward_cash": 120},
+				{"id": "high_rating", "label": "ทำเรตติ้งหลังเกม 7.0 ขึ้นไป", "target_key": "rating", "target_val": 7.0, "reward_cash": 100},
+			],
+		},
+		{
+			"id": "GK",
+			"name": "ผู้รักษาประตู (GK)",
+			"short_name": "ผู้รักษาประตู",
+			"desc": "ปฏิกิริยาไว เซฟลูกยิงสำคัญ และออกบอลเริ่มเกมรุกจากแดนหลัง",
+			"stat_offsets": {"pace": -6, "shooting": -10, "passing": 3, "stamina": 2, "defending": 10},
+			"ovr_weights": {"pace": 0.08, "shooting": 0.04, "passing": 0.18, "stamina": 0.15, "defending": 0.55},
+			"match_objectives": [
+				{"id": "clean_sheet", "label": "รักษาคลีนชีตหรือเสียไม่เกิน 1 ประตู", "target_key": "max_conceded", "target_val": 1, "reward_cash": 140},
+				{"id": "high_rating", "label": "ทำเรตติ้งหลังเกม 7.0 ขึ้นไป", "target_key": "rating", "target_val": 7.0, "reward_cash": 100},
+			],
+		},
+	]
+
+
+static func get_position_meta(pos: String) -> Dictionary:
+	var key: String = pos.strip_edges().to_upper()
+	var list: Array[Dictionary] = get_player_positions()
+	for p: Dictionary in list:
+		if str(p["id"]) == key:
+			return p
+	return list[0]

@@ -149,6 +149,42 @@ func apply_shadow_quality(use_blob_only: bool) -> void:
 		_blob_shadow.modulate = Color(1, 1, 1, 0.88 if use_blob_only else 0.45)
 
 
+func set_user_controlled(enabled: bool, new_name: String = "", new_sprite_path: String = "") -> void:
+	is_user_controlled = enabled
+	if new_name != "":
+		display_name = new_name
+	if _name_label:
+		_name_label.text = display_name.split(" ")[0]
+		_name_label.modulate = Color(1.0, 0.90, 0.35) if is_user_controlled else (Color(0.75, 0.90, 1.0) if team_id == 0 else Color(1.0, 0.72, 0.72))
+	if _sprite and new_sprite_path != "" and ResourceLoader.exists(new_sprite_path):
+		_sprite.texture = load(new_sprite_path)
+		if is_user_controlled:
+			_sprite.modulate = Color.WHITE
+	if is_user_controlled:
+		if not is_instance_valid(_ring):
+			_ring = MeshInstance3D.new()
+			var torus := TorusMesh.new()
+			torus.inner_radius = 0.48
+			torus.outer_radius = 0.62
+			_ring.mesh = torus
+			var rmat := StandardMaterial3D.new()
+			rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			rmat.albedo_color = Color(0.98, 0.82, 0.22, 0.92)
+			rmat.emission_enabled = true
+			rmat.emission = Color(0.98, 0.82, 0.22)
+			rmat.emission_energy_multiplier = 1.6
+			_ring.material_override = rmat
+			_ring.position = Vector3(0, 0.04, 0)
+			add_child(_ring)
+		_ring.visible = true
+	elif is_instance_valid(_ring):
+		_ring.visible = false
+
+
+func set_home_anchor(new_anchor: Vector3) -> void:
+	home_anchor = new_anchor
+
+
 func show_bubble(text: String, col: Color = Color(1.0, 0.94, 0.45), duration: float = 1.6) -> void:
 	if _bubble_label:
 		_bubble_label.text = text

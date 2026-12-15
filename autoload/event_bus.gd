@@ -14,3 +14,8 @@ signal toast_message(text: String, kind: String)
 signal edition_changed(edition_name: String)
 signal graphics_changed(quality_level: int)
 signal career_ended(summary: Dictionary)
+signal role_changed(new_role: String)
+signal proposals_updated
+signal facility_upgraded(facility_key: String, new_level: int)
+signal contract_updated(npc_id: String, accepted: bool)
+signal save_slots_updated

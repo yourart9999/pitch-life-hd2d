@@ -14,6 +14,8 @@ var velocity: Vector3 = Vector3.ZERO
 var owner_player: Node3D = null
 var last_touch_player: Node3D = null
 var last_touch_team: int = 0
+var prev_touch_player: Node3D = null
+var prev_touch_team: int = -1
 var pickup_cooldown: float = 0.0
 
 var _sprite: Sprite3D
@@ -44,13 +46,23 @@ func reset_center() -> void:
 	global_position = Vector3(0, BALL_RADIUS, 0)
 	velocity = Vector3.ZERO
 	owner_player = null
+	last_touch_player = null
+	prev_touch_player = null
+	prev_touch_team = -1
 	pickup_cooldown = 0.25
+
+
+func record_touch(player: Node3D, team_id: int) -> void:
+	if player != last_touch_player:
+		prev_touch_player = last_touch_player
+		prev_touch_team = last_touch_team
+		last_touch_player = player
+		last_touch_team = team_id
 
 
 func kick(dir: Vector3, power: float, loft: float, kicker: Node3D, team_id: int) -> void:
 	owner_player = null
-	last_touch_player = kicker
-	last_touch_team = team_id
+	record_touch(kicker, team_id)
 	pickup_cooldown = 0.22
 	var flat: Vector3 = Vector3(dir.x, 0.0, dir.z)
 	if flat.length() < 0.01:

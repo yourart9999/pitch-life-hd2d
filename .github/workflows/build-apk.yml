@@ -59,10 +59,14 @@ jobs:
           export/android/debug_keystore_pass = "android"
           EOF
 
-      - name: Import & Run Full Automated Test Suite
+      - name: Validate, Import & Run Full Automated Test Suite
         run: |
+          python3 tools/validate_project.py
           godot --headless --path . --import || true
           godot --headless --path . res://tests/verify_all.tscn
+          for t in tests/unit/test_*.tscn; do
+            [ -f "$t" ] && godot --headless --path . "res://$t"
+          done
 
       - name: Export Android APK & Windows PC Demo
         run: |
@@ -83,20 +87,20 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.1-demo"
-          NOTES="ไฟล์ติดตั้งเกม **Pitch & Life HD-2D (Demo v1.1 — UI Overhaul & Strict 3-Role Edition)** พร้อมเล่นทันที:
-          - 📱 **Android:** โหลดไฟล์ \`PitchLifeHD2D_Demo.apk\` (เวอร์ชัน 1.1.0) ลงมือถือ Android แล้วติดตั้งทับของเดิมได้เลย
-          - 💻 **Windows PC:** โหลดไฟล์ \`PitchLifeHD2D_Win.exe\` ดับเบิลคลิกเปิดเล่นได้เลย (UI แยกเป็น PC Workstation สไตล์ FM26)
+          TAG="v1.2-demo"
+          NOTES="ไฟล์ติดตั้งเกม **Pitch & Life HD-2D (Demo v1.2 — FC 26 UI, Strict 3 Modes & 7-Channel Audio)** พร้อมเล่นทันที:
+          - **Android:** โหลดไฟล์ \`PitchLifeHD2D_Demo.apk\` (เวอร์ชัน 1.2.0) ลงมือถือ Android แล้วติดตั้งทับของเดิมได้เลย
+          - **Windows PC:** โหลดไฟล์ \`PitchLifeHD2D_Win.exe\` ดับเบิลคลิกเปิดเล่นได้เลย (UI แบบ Responsive ปรับตามหน้าจอมือถือและ PC อัตโนมัติ)
 
-          ### สิ่งที่ปรับปรุงใหม่ใน v1.1
-          1. **ยกเครื่อง UI แยก Mobile vs PC ชัดเจน** — มือถือใช้ Diegetic Smartphone UI (App Grid กดง่ายมือเดียว + แถบสถานะ) ส่วน PC ใช้ FM26 Desktop Workstation (Sidebar + คีย์ลัด [1]-[6]/[F5]/[Esc] + 2 คอลัมน์)
-          2. **ครบ 4 ประเภท Game UI** — Diegetic (มือถือ/หลอดไฟห้องดับ), Non-Diegetic (HUD แยกสีตามโหมด + เป้าหมายถัดไปสไตล์ Persona 5), Spatial (ลูกศรนำทาง 3D, วงแหวนความสัมพันธ์รอบตัว NPC, เส้นโค้งวิถียิง 3D), Meta (ขอบจอเตือนหิว/หมดแรง/ยิงเข้า)
-          3. **แยกสิทธิ์ 3 โหมดเด็ดขาดและโชว์ความเชื่อมโยงชัดเจน** — นักเตะ (เขียว), โค้ช (ฟ้า), บอร์ดบริหาร (ทอง) ไม่ปนเมนูกันอีกต่อไป และมีผลกระทบเชื่อมถึงกันจริงทั้ง 3 ฝ่าย"
+          ### สิ่งที่ปรับปรุงใหม่ใน v1.2
+          1. **ยกเครื่อง UI สไตล์ FC 26 × HD-2D** — การ์ด/ไทล์สะอาดตาอ่านง่ายสบายตา แทนที่ลิสต์ข้อความหนาแน่น พร้อมตัวช่วยสร้างอาชีพ 2 ขั้นตอนที่มีปุ่มเริ่มอาชีพชัดเจนทุกอัตราส่วนจอ (16:9, 19.5:9, 20:9) และชุดไอคอน Pixel Art แทนอิโมจิ
+          2. **แยก 3 โหมดเด็ดขาดชัดเจน** — นักเตะ (เขียว), โค้ช (ฟ้า), บอร์ดบริหาร (ทอง) แยกเมนู แท็บ ข้อมูล HUD เมือง 2.5D และบทบาทในสนามแข่ง 2.5D ออกจากกันอย่างแท้จริง พร้อมระบบผลกระทบที่เชื่อมถึงกันทั้ง 3 ฝ่าย
+          3. **ระบบปรับระดับเสียงละเอียด 7 ช่องแยกอิสระ** — คุมได้ครบทั้งเสียงหลัก, เพลงเมนู/ในเมือง, เพลงแข่งขัน, บรรยากาศสนาม, เสียงในสนามแข่ง, เสียงชีวิตและเหตุการณ์ และเสียงปุ่ม UI พร้อมปุ่มปิดเสียง, ปุ่มทดสอบเสียงสด และพรีเซ็ตบันทึกอัตโนมัติ"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "build/android/${APK_NAME}" "build/pc/PitchLifeHD2D_Win.exe" --clobber
-            gh release edit "$TAG" --title "Pitch & Life HD-2D — Demo v1.1 (UI Overhaul + 3 Modes)" --notes "$NOTES"
+            gh release edit "$TAG" --title "Pitch & Life HD-2D — Demo v1.2 (FC 26 UI, Strict 3 Modes & 7-Channel Audio)" --notes "$NOTES"
           else
             gh release create "$TAG" "build/android/${APK_NAME}" "build/pc/PitchLifeHD2D_Win.exe" \
-              --title "Pitch & Life HD-2D — Demo v1.1 (UI Overhaul + 3 Modes)" \
+              --title "Pitch & Life HD-2D — Demo v1.2 (FC 26 UI, Strict 3 Modes & 7-Channel Audio)" \
               --notes "$NOTES"
           fi

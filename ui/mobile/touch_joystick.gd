@@ -82,6 +82,10 @@ func _update_knob(pos: Vector2) -> void:
 	queue_redraw()
 
 
+func release_stick() -> void:
+	_release_stick()
+
+
 func _release_stick() -> void:
 	_touch_index = -1
 	_is_dragging = false
