@@ -14,7 +14,14 @@ var _user_player: HD2DFootballer = null
 var _camera: Camera3D
 var _dir_light: DirectionalLight3D
 var _world_env: WorldEnvironment
+var _flood_lights: Array[SpotLight3D] = []
 var _touch_ui: TouchControlsOverlay
+var _last_clock_minute: int = -1
+var _last_shout_secs: int = -1
+var _last_target_key: String = ""
+var _last_analytics_key: String = ""
+var _analytics_timer: float = 0.0
+var _last_ball_owner: HD2DFootballer = null
 
 # Match state
 var _match_seconds_total: float = 90.0
@@ -309,9 +316,11 @@ func _build_floodlight_tower(base_pos: Vector3, night_match: bool) -> void:
 	spot.spot_range = 30.0
 	spot.spot_angle = 48.0
 	spot.shadow_enabled = false
+	spot.visible = SettingsManager.use_secondary_lights()
 	spot.position = base_pos + Vector3(0, 9.4, 0)
 	spot.look_at_from_position(spot.position, Vector3(base_pos.x * 0.25, 0.0, base_pos.z * 0.25), Vector3.UP)
 	add_child(spot)
+	_flood_lights.append(spot)
 
 	# Fake Volumetric HD-2D Light Beam (only visible on night matches!)
 	if night_match:
@@ -714,13 +723,26 @@ func _build_hud() -> void:
 
 
 func _apply_graphics_quality(q: int) -> void:
+	SettingsManager.apply_runtime_performance(get_viewport())
 	var use_blob: bool = (q == SettingsManager.GraphicsQuality.LOW)
+	var use_lights: bool = SettingsManager.use_secondary_lights()
 	if _dir_light:
 		_dir_light.shadow_enabled = not use_blob
 	if _world_env and _world_env.environment:
-		_world_env.environment.glow_enabled = (q >= SettingsManager.GraphicsQuality.MEDIUM)
+		_world_env.environment.glow_enabled = SettingsManager.use_glow()
+	for fl: SpotLight3D in _flood_lights:
+		if is_instance_valid(fl):
+			fl.visible = use_lights
 	for p: HD2DFootballer in _players:
 		p.apply_shadow_quality(use_blob)
+	_refresh_nameplate_visibility()
+
+
+func _refresh_nameplate_visibility() -> void:
+	var show_all: bool = SettingsManager.show_ai_nameplates()
+	var owner_p: Node = _ball.owner_player if _ball else null
+	for p: HD2DFootballer in _players:
+		p.set_nameplate_visible(show_all or p == _user_player or p == owner_p)
 
 
 func _show_banner(text: String, duration: float = 2.0) -> void:
@@ -748,16 +770,21 @@ func _physics_process(delta: float) -> void:
 	if _shout_cooldown > 0.0:
 		_shout_cooldown = maxf(0.0, _shout_cooldown - delta)
 		if is_instance_valid(_shout_boost_btn):
-			if _shout_cooldown > 0.05:
-				_shout_boost_btn.disabled = true
-				_shout_boost_btn.text = "รอปลุกใจ (%dวิ)" % int(ceili(_shout_cooldown))
-			else:
-				_shout_boost_btn.disabled = false
-				_shout_boost_btn.text = "ปลุกใจทีม!"
+			var secs: int = int(ceili(_shout_cooldown)) if _shout_cooldown > 0.05 else 0
+			if secs != _last_shout_secs:
+				_last_shout_secs = secs
+				if secs > 0:
+					_shout_boost_btn.disabled = true
+					_shout_boost_btn.text = "รอปลุกใจ (%dวิ)" % secs
+				else:
+					_shout_boost_btn.disabled = false
+					_shout_boost_btn.text = "ปลุกใจทีม!"
 
 	_elapsed += dt
 	var minute: int = clampi(int((_elapsed / _match_seconds_total) * 90.0), 0, 90)
-	_clock_lbl.text = "%02d'" % minute
+	if minute != _last_clock_minute:
+		_last_clock_minute = minute
+		_clock_lbl.text = "%02d'" % minute
 
 	# Sub in benched player at minute 60'
 	if _on_bench and minute >= 60 and not _benched_notified:
@@ -811,7 +838,7 @@ func _physics_process(delta: float) -> void:
 		_on_goal_scored(goal_result)
 
 	_update_camera(delta)
-	_update_live_hud()
+	_update_live_hud(delta)
 
 
 func _process_user_player(dt: float) -> void:
@@ -1132,7 +1159,7 @@ func _update_vip_telemetry() -> void:
 	]
 
 
-func _update_live_hud() -> void:
+func _update_live_hud(delta: float = 0.016) -> void:
 	var role_str: String = str(_ctx.get("role", "player"))
 	if _stamina_bar and is_instance_valid(_user_player):
 		_stamina_bar.value = _user_player.current_stamina
@@ -1141,7 +1168,20 @@ func _update_live_hud() -> void:
 	if _charge_bar:
 		_charge_bar.value = _shot_charge
 	if _player_target_lbl:
-		_player_target_lbl.text = "ผลงานนัดนี้: ยิง %d | แอสซิสต์ %d" % [_player_goals, _player_assists]
+		var tkey: String = "%d:%d" % [_player_goals, _player_assists]
+		if tkey != _last_target_key:
+			_last_target_key = tkey
+			_player_target_lbl.text = "ผลงานนัดนี้: ยิง %d | แอสซิสต์ %d" % [_player_goals, _player_assists]
+
+	# Dynamic nameplate visibility (only updates when ball owner changes on LOW/MEDIUM)
+	var cur_owner: HD2DFootballer = _ball.owner_player as HD2DFootballer if is_instance_valid(_ball.owner_player) else null
+	if cur_owner != _last_ball_owner:
+		if not SettingsManager.show_ai_nameplates():
+			if is_instance_valid(_last_ball_owner) and _last_ball_owner != _user_player:
+				_last_ball_owner.set_nameplate_visible(false)
+			if is_instance_valid(cur_owner):
+				cur_owner.set_nameplate_visible(true)
+		_last_ball_owner = cur_owner
 
 	# Update 3D Spatial Aim Arrow & 6-Dot Shot Trajectory Arc!
 	var user_has_ball: bool = is_instance_valid(_user_player) and _ball.owner_player == _user_player
@@ -1170,16 +1210,22 @@ func _update_live_hud() -> void:
 			dot.visible = false
 
 	if _analytics_lbl:
-		var tot_p: float = maxf(0.1, _poss_us_time + _poss_them_time)
-		var our_pct: int = int(round((_poss_us_time / tot_p) * 100.0))
-		if role_str == "player":
-			_analytics_lbl.text = "สถิติการแข่งขันสด\nครองบอล: %d%% vs %d%%\nโอกาสยิง: %d vs %d\nส่งบอลสำเร็จ: %d\nเพื่อนเมินไม่ส่งให้: %d" % [
-				our_pct, 100 - our_pct, _shots_us, _shots_them, _passes_us, _refused_passes
-			]
-		else:
-			_analytics_lbl.text = "สถิติการแข่งขันสด\nครองบอล: %d%% vs %d%%\nโอกาสยิง: %d vs %d\nส่งบอลสำเร็จ: %d" % [
-				our_pct, 100 - our_pct, _shots_us, _shots_them, _passes_us
-			]
+		_analytics_timer += delta
+		if _analytics_timer >= 0.30 or _last_analytics_key == "":
+			_analytics_timer = 0.0
+			var tot_p: float = maxf(0.1, _poss_us_time + _poss_them_time)
+			var our_pct: int = int(round((_poss_us_time / tot_p) * 100.0))
+			var akey: String = "%d|%d|%d|%d|%d" % [our_pct, _shots_us, _shots_them, _passes_us, _refused_passes]
+			if akey != _last_analytics_key:
+				_last_analytics_key = akey
+				if role_str == "player":
+					_analytics_lbl.text = "สถิติการแข่งขันสด\nครองบอล: %d%% vs %d%%\nโอกาสยิง: %d vs %d\nส่งบอลสำเร็จ: %d\nเพื่อนเมินไม่ส่งให้: %d" % [
+						our_pct, 100 - our_pct, _shots_us, _shots_them, _passes_us, _refused_passes
+					]
+				else:
+					_analytics_lbl.text = "สถิติการแข่งขันสด\nครองบอล: %d%% vs %d%%\nโอกาสยิง: %d vs %d\nส่งบอลสำเร็จ: %d" % [
+						our_pct, 100 - our_pct, _shots_us, _shots_them, _passes_us
+					]
 
 
 func _fast_finish_match() -> void:

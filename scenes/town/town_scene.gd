@@ -21,6 +21,15 @@ var _street_lamps: Array[OmniLight3D] = []
 var _city_root: Node3D
 var _interactables: Array[Dictionary] = []
 var _nearest_interactable: Dictionary = {}
+var _last_prompt_id: String = "__init__"
+var _cached_waypoint_pos: Vector3 = Vector3.ZERO
+var _has_waypoint_target: bool = false
+var _shared_door_mesh: CylinderMesh
+var _shared_door_mat: StandardMaterial3D
+var _shared_lamp_pole_mesh: CylinderMesh
+var _shared_lamp_pole_mat: StandardMaterial3D
+var _shared_lamp_bulb_mesh: SphereMesh
+var _shared_lamp_bulb_mat: StandardMaterial3D
 
 # UI Layers
 var _meta_overlay: MetaOverlay
@@ -296,20 +305,24 @@ func _spawn_building(b: Dictionary) -> void:
 	box.material_override = mat
 	_city_root.add_child(box)
 
+	if _shared_door_mesh == null:
+		_shared_door_mesh = CylinderMesh.new()
+		_shared_door_mesh.top_radius = 0.72
+		_shared_door_mesh.bottom_radius = 0.72
+		_shared_door_mesh.height = 0.06
+		_shared_door_mesh.radial_segments = 16
+	if _shared_door_mat == null:
+		_shared_door_mat = StandardMaterial3D.new()
+		_shared_door_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_shared_door_mat.albedo_color = UIFactory.COL_GOLD
+		_shared_door_mat.emission_enabled = true
+		_shared_door_mat.emission = UIFactory.COL_GOLD
+		_shared_door_mat.emission_energy_multiplier = 1.4
 	var marker := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 0.72
-	cm.bottom_radius = 0.72
-	cm.height = 0.06
-	marker.mesh = cm
+	marker.mesh = _shared_door_mesh
 	marker.position = b["door"] + Vector3(0, 0.03, 0)
-	var mmat := StandardMaterial3D.new()
-	mmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mmat.albedo_color = UIFactory.COL_GOLD
-	mmat.emission_enabled = true
-	mmat.emission = UIFactory.COL_GOLD
-	mmat.emission_energy_multiplier = 1.4
-	marker.material_override = mmat
+	marker.material_override = _shared_door_mat
+	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_city_root.add_child(marker)
 
 	var lbl := Label3D.new()
@@ -328,6 +341,7 @@ func _spawn_building(b: Dictionary) -> void:
 		_home_lamp.light_energy = 2.5
 		_home_lamp.omni_range = 7.5
 		_home_lamp.position = b["door"] + Vector3(0, 2.4, 0.2)
+		_home_lamp.visible = SettingsManager.use_secondary_lights()
 		_city_root.add_child(_home_lamp)
 
 	_interactables.append({
@@ -339,29 +353,37 @@ func _spawn_building(b: Dictionary) -> void:
 
 
 func _spawn_streetlamp(pos: Vector3) -> void:
+	if _shared_lamp_pole_mesh == null:
+		_shared_lamp_pole_mesh = CylinderMesh.new()
+		_shared_lamp_pole_mesh.top_radius = 0.07
+		_shared_lamp_pole_mesh.bottom_radius = 0.10
+		_shared_lamp_pole_mesh.height = 3.8
+		_shared_lamp_pole_mesh.radial_segments = 10
+		_shared_lamp_pole_mat = StandardMaterial3D.new()
+		_shared_lamp_pole_mat.albedo_color = Color(0.20, 0.24, 0.30)
+		_shared_lamp_bulb_mesh = SphereMesh.new()
+		_shared_lamp_bulb_mesh.radius = 0.22
+		_shared_lamp_bulb_mesh.radial_segments = 10
+		_shared_lamp_bulb_mesh.rings = 6
+		_shared_lamp_bulb_mat = StandardMaterial3D.new()
+		_shared_lamp_bulb_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_shared_lamp_bulb_mat.albedo_color = Color(1.0, 0.92, 0.65)
+		_shared_lamp_bulb_mat.emission_enabled = true
+		_shared_lamp_bulb_mat.emission = Color(1.0, 0.85, 0.45)
+		_shared_lamp_bulb_mat.emission_energy_multiplier = 2.4
+
 	var pole := MeshInstance3D.new()
-	var pm := CylinderMesh.new()
-	pm.top_radius = 0.07
-	pm.bottom_radius = 0.10
-	pm.height = 3.8
-	pole.mesh = pm
+	pole.mesh = _shared_lamp_pole_mesh
 	pole.position = pos + Vector3(0, 1.9, 0)
-	var pmat := StandardMaterial3D.new()
-	pmat.albedo_color = Color(0.20, 0.24, 0.30)
-	pole.material_override = pmat
+	pole.material_override = _shared_lamp_pole_mat
+	pole.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_city_root.add_child(pole)
 
 	var bulb := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.22
-	bulb.mesh = sm
+	bulb.mesh = _shared_lamp_bulb_mesh
 	bulb.position = pos + Vector3(0, 3.85, 0)
-	var bmat := StandardMaterial3D.new()
-	bmat.albedo_color = Color(1.0, 0.92, 0.65)
-	bmat.emission_enabled = true
-	bmat.emission = Color(1.0, 0.85, 0.45)
-	bmat.emission_energy_multiplier = 2.4
-	bulb.material_override = bmat
+	bulb.material_override = _shared_lamp_bulb_mat
+	bulb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_city_root.add_child(bulb)
 
 	var light := OmniLight3D.new()
@@ -369,6 +391,7 @@ func _spawn_streetlamp(pos: Vector3) -> void:
 	light.light_energy = 2.8
 	light.omni_range = 8.5
 	light.position = pos + Vector3(0, 3.5, 0.4)
+	light.visible = SettingsManager.use_secondary_lights()
 	_city_root.add_child(light)
 	_street_lamps.append(light)
 
@@ -500,11 +523,18 @@ func _apply_time_of_day_lighting() -> void:
 
 
 func _apply_graphics_quality(q: int) -> void:
+	SettingsManager.apply_runtime_performance(get_viewport())
 	var use_blob: bool = (q == SettingsManager.GraphicsQuality.LOW)
+	var use_lights: bool = SettingsManager.use_secondary_lights()
 	if _dir_light:
 		_dir_light.shadow_enabled = not use_blob
 	if _world_env and _world_env.environment:
-		_world_env.environment.glow_enabled = (q >= SettingsManager.GraphicsQuality.MEDIUM)
+		_world_env.environment.glow_enabled = SettingsManager.use_glow()
+	if is_instance_valid(_home_lamp):
+		_home_lamp.visible = use_lights
+	for l: OmniLight3D in _street_lamps:
+		if is_instance_valid(l):
+			l.visible = use_lights
 	if _player_sprite:
 		_player_sprite.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if use_blob else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	for it: Dictionary in _interactables:
@@ -801,8 +831,16 @@ func _refresh_hud() -> void:
 		if _morale_bar:
 			_morale_bar.value = GameState.morale
 
-	# Update Next Objective Guide
+	# Update Next Objective Guide & cache 3D waypoint target (avoids 60Hz objective allocations)
 	var obj: Dictionary = RoleSystem.get_next_objective(GameState)
+	_has_waypoint_target = false
+	var target_zone_id: String = str(obj.get("target_zone", ""))
+	if target_zone_id != "":
+		for it: Dictionary in _interactables:
+			if str(it["id"]) == target_zone_id:
+				_cached_waypoint_pos = it["pos"]
+				_has_waypoint_target = true
+				break
 	if _objective_lbl and _objective_panel:
 		var urg: String = str(obj["urgency"])
 		var b_col: Color = UITokens.COL_DANGER if urg == "danger" else (UITokens.COL_WARNING if urg == "warn" else (UITokens.COL_SUCCESS if urg == "good" else accent))
@@ -906,52 +944,49 @@ func _physics_process(delta: float) -> void:
 	var cam_target := Vector3(clampf(_player.position.x * 0.65, -8.5, 8.5), 10.2, _player.position.z + 11.8)
 	_camera.position = _camera.position.lerp(cam_target, clampf(delta * 5.0, 0.0, 1.0))
 
-	# Nearest interactable check
+	# Nearest interactable check (squared distance + dirty-checked UI prompt to avoid 60Hz Thai text re-shaping)
 	var best: Dictionary = {}
-	var best_d: float = 2.6
+	var best_d_sq: float = 2.6 * 2.6
 	for it: Dictionary in _interactables:
-		var d: float = _player.position.distance_to(it["pos"])
-		if d < best_d:
-			best_d = d
+		var d_sq: float = _player.position.distance_squared_to(it["pos"])
+		if d_sq < best_d_sq:
+			best_d_sq = d_sq
 			best = it
 
 	_nearest_interactable = best
-	if not best.is_empty():
-		var verb: String = "คุยกับ " if best["type"] == "npc" else "เข้า "
-		var prefix: String = "[E] " if EditionConfig.is_pc_extended() else "แตะเพื่อ "
-		_prompt_btn.text = prefix + verb + str(best["name"])
-		_prompt_btn.visible = true
-		if _touch_ui:
-			_touch_ui.set_interact_label("คุย!" if best["type"] == "npc" else "เข้า!", true)
-		if Input.is_action_just_pressed(&"action_interact"):
-			_trigger_nearest_interaction()
-	else:
-		_prompt_btn.visible = false
-		if _touch_ui:
-			_touch_ui.set_interact_label("โต้ตอบ", false)
+	var next_prompt_id: String = str(best.get("id", "")) if not best.is_empty() else ""
+	if next_prompt_id != _last_prompt_id:
+		_last_prompt_id = next_prompt_id
+		if not best.is_empty():
+			var verb: String = "คุยกับ " if best["type"] == "npc" else "เข้า "
+			var prefix: String = "[E] " if EditionConfig.is_pc_extended() else "แตะเพื่อ "
+			_prompt_btn.text = prefix + verb + str(best["name"])
+			_prompt_btn.visible = true
+			if _touch_ui:
+				_touch_ui.set_interact_label("คุย!" if best["type"] == "npc" else "เข้า!", true)
+		else:
+			_prompt_btn.visible = false
+			if _touch_ui:
+				_touch_ui.set_interact_label("โต้ตอบ", false)
+	if not best.is_empty() and Input.is_action_just_pressed(&"action_interact"):
+		_trigger_nearest_interaction()
 
 
 func _update_spatial_waypoint() -> void:
 	if not is_instance_valid(_waypoint_arrow):
 		return
-	var obj: Dictionary = RoleSystem.get_next_objective(GameState)
-	var target_id: String = str(obj.get("target_zone", ""))
-	if target_id == "":
+	if not _has_waypoint_target:
 		_waypoint_arrow.visible = false
 		return
-	for it: Dictionary in _interactables:
-		if str(it["id"]) == target_id:
-			var diff: Vector3 = it["pos"] - _player.position
-			diff.y = 0.0
-			if diff.length() < 2.2:
-				_waypoint_arrow.visible = false
-				return
-			_waypoint_arrow.visible = true
-			var dir: Vector3 = diff.normalized()
-			_waypoint_arrow.position = dir * 1.15 + Vector3(0, 0.12, 0)
-			_waypoint_arrow.rotation = Vector3(PI * 0.5, atan2(dir.x, dir.z), 0.0)
-			return
-	_waypoint_arrow.visible = false
+	var diff: Vector3 = _cached_waypoint_pos - _player.position
+	diff.y = 0.0
+	if diff.length_squared() < 2.2 * 2.2:
+		_waypoint_arrow.visible = false
+		return
+	_waypoint_arrow.visible = true
+	var dir: Vector3 = diff.normalized()
+	_waypoint_arrow.position = dir * 1.15 + Vector3(0, 0.12, 0)
+	_waypoint_arrow.rotation = Vector3(PI * 0.5, atan2(dir.x, dir.z), 0.0)
 
 
 func _trigger_nearest_interaction() -> void:

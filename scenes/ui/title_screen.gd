@@ -204,9 +204,19 @@ func _build_ui() -> void:
 	_gfx_btn.pressed.connect(func() -> void:
 		AudioManager.play_sfx("sfx_click")
 		SettingsManager.set_graphics_quality((SettingsManager.graphics_quality + 1) % 3)
+		SettingsManager.apply_runtime_performance(get_viewport())
 		_gfx_btn.text = "กราฟิก: " + SettingsManager.get_graphics_name()
 	)
 	row.add_child(_gfx_btn)
+
+	var fps_btn := UIFactory.make_button("เฟรมเรต: " + SettingsManager.get_fps_label(), UITokens.BG_ELEVATED.lightened(0.1), 48, 14, "speed")
+	fps_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fps_btn.pressed.connect(func() -> void:
+		AudioManager.play_sfx("sfx_click")
+		SettingsManager.toggle_target_fps()
+		fps_btn.text = "เฟรมเรต: " + SettingsManager.get_fps_label()
+	)
+	row.add_child(fps_btn)
 
 	_edition_btn = UIFactory.make_button(_edition_label(), UITokens.BG_ELEVATED.lightened(0.1), 48, 14)
 	_edition_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -217,9 +227,10 @@ func _build_ui() -> void:
 		SettingsManager.save_settings()
 		_edition_btn.text = _edition_label()
 	)
-	row.add_child(_edition_btn)
+	rail.add_child(_edition_btn)
 
-	rail.add_child(UIFactory.make_label("Demo v1.2", UITokens.FONT_CAPTION, UITokens.TEXT_MUTED))
+	SettingsManager.apply_runtime_performance(get_viewport())
+	rail.add_child(UIFactory.make_label("Demo v1.3 • Optimized HD-2D", UITokens.FONT_CAPTION, UITokens.TEXT_MUTED))
 	UIFactory.animate_enter(rail)
 
 

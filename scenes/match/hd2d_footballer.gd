@@ -140,6 +140,12 @@ func setup(
 
 	position = home_anchor
 	apply_shadow_quality(SettingsManager.use_blob_shadows())
+	set_nameplate_visible(is_user_controlled or SettingsManager.show_ai_nameplates())
+
+
+func set_nameplate_visible(v: bool) -> void:
+	if _name_label:
+		_name_label.visible = v
 
 
 func apply_shadow_quality(use_blob_only: bool) -> void:

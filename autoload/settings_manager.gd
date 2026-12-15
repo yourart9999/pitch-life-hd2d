@@ -62,6 +62,7 @@ const AUDIO_PRESETS: Array[Dictionary] = [
 ]
 
 var graphics_quality: int = GraphicsQuality.MEDIUM
+var target_fps: int = 60
 var channel_volumes: Dictionary = {}
 var channel_mutes: Dictionary = {}
 var match_duration_seconds: float = 90.0 # Snappy 90-second full match (45s/half) for demo
@@ -79,6 +80,7 @@ func _ready() -> void:
 		graphics_quality = GraphicsQuality.HIGH
 	_reset_channel_dicts()
 	load_settings()
+	apply_runtime_performance()
 
 
 func _reset_channel_dicts() -> void:
@@ -148,19 +150,52 @@ func _after_audio_change(persist: bool) -> void:
 
 func set_graphics_quality(level: int) -> void:
 	graphics_quality = clampi(level, GraphicsQuality.LOW, GraphicsQuality.HIGH)
+	apply_runtime_performance()
 	save_settings()
 	if has_node("/root/EventBus"):
 		get_node("/root/EventBus").graphics_changed.emit(graphics_quality)
 
 
+func set_target_fps(fps: int) -> void:
+	target_fps = 30 if fps <= 30 else 60
+	apply_runtime_performance()
+	save_settings()
+
+
+func toggle_target_fps() -> void:
+	set_target_fps(30 if target_fps >= 60 else 60)
+
+
+func get_fps_label() -> String:
+	return "30 FPS (ประหยัดแบต/ไม่ร้อน)" if target_fps <= 30 else "60 FPS (ลื่นสุด)"
+
+
+func get_render_scale() -> float:
+	match graphics_quality:
+		GraphicsQuality.LOW:
+			return 0.65
+		GraphicsQuality.MEDIUM:
+			return 0.80
+		_:
+			return 1.0
+
+
+func apply_runtime_performance(vp: Viewport = null) -> void:
+	Engine.max_fps = target_fps
+	var target_vp: Viewport = vp if vp != null else get_viewport()
+	if target_vp != null:
+		target_vp.scaling_3d_scale = get_render_scale()
+		target_vp.msaa_3d = Viewport.MSAA_DISABLED
+
+
 func get_graphics_name() -> String:
 	match graphics_quality:
 		GraphicsQuality.LOW:
-			return "ต่ำ (ลื่นสุด)"
+			return "ต่ำ (65% ลื่นสุด)"
 		GraphicsQuality.MEDIUM:
-			return "กลาง (แนะนำมือถือ)"
+			return "กลาง (80% แนะนำมือถือ)"
 		_:
-			return "สูง (สวยสุด)"
+			return "สูง (100% + Glow)"
 
 
 func use_blob_shadows() -> bool:
@@ -168,12 +203,23 @@ func use_blob_shadows() -> bool:
 
 
 func use_glow() -> bool:
+	if OS.has_feature("android") or OS.has_feature("ios"):
+		return graphics_quality >= GraphicsQuality.HIGH
 	return graphics_quality >= GraphicsQuality.MEDIUM
+
+
+func use_secondary_lights() -> bool:
+	return graphics_quality >= GraphicsQuality.MEDIUM
+
+
+func show_ai_nameplates() -> bool:
+	return graphics_quality >= GraphicsQuality.HIGH
 
 
 func save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("graphics", "quality", graphics_quality)
+	cfg.set_value("graphics", "target_fps", target_fps)
 	for k: String in channel_volumes.keys():
 		cfg.set_value("audio_volume", k, channel_volumes[k])
 		cfg.set_value("audio_mute", k, channel_mutes.get(k, false))
@@ -193,6 +239,7 @@ func load_settings() -> void:
 	if cfg.load(SETTINGS_PATH) != OK:
 		return
 	graphics_quality = int(cfg.get_value("graphics", "quality", graphics_quality))
+	target_fps = 30 if int(cfg.get_value("graphics", "target_fps", target_fps)) <= 30 else 60
 	if cfg.has_section("audio_volume"):
 		for k: String in channel_volumes.keys():
 			channel_volumes[k] = clampf(float(cfg.get_value("audio_volume", k, channel_volumes[k])), 0.0, 1.0)

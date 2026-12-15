@@ -137,9 +137,20 @@ static func _build_settings_news_view(box: VBoxContainer, on_msg: Callable, on_r
 	gfx_b.pressed.connect(func() -> void:
 		SettingsManager.set_graphics_quality((SettingsManager.graphics_quality + 1) % 3)
 		AudioManager.play_sfx("sfx_click")
+		on_msg.call("ปรับกราฟิกเป็น %s แล้ว" % SettingsManager.get_graphics_name(), true)
 		on_refresh.call()
 	)
 	r1.add_child(gfx_b)
+
+	var fps_b := UIFactory.make_button("เฟรมเรต: " + SettingsManager.get_fps_label(), UITokens.BG_ELEVATED.lightened(0.15), 48, 14, "speed")
+	fps_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fps_b.pressed.connect(func() -> void:
+		SettingsManager.toggle_target_fps()
+		AudioManager.play_sfx("sfx_click")
+		on_msg.call("ตั้งค่าเฟรมเรตเป็น %s แล้ว" % SettingsManager.get_fps_label(), true)
+		on_refresh.call()
+	)
+	r1.add_child(fps_b)
 
 	var r2 := HBoxContainer.new()
 	r2.add_theme_constant_override("separation", 10)

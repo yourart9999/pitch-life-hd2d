@@ -32,6 +32,7 @@ func _run_all() -> void:
 	await _test_7_channel_audio_system()
 	await _test_new_game_layout_bounds()
 	await _test_title_audio_button()
+	_test_performance_optimizations()
 	await _test_all_scenes_and_dual_platform_uis()
 
 	print("=== VERIFY_ALL SUMMARY: %d passed, %d failed ===" % [_passed, _failed])
@@ -414,4 +415,31 @@ func _test_title_audio_button() -> void:
 	title.queue_free()
 	await get_tree().process_frame
 	AudioManager.stop_all()
+
+
+func _test_performance_optimizations() -> void:
+	var orig_q: int = SettingsManager.graphics_quality
+	var orig_fps: int = SettingsManager.target_fps
+
+	SettingsManager.set_graphics_quality(SettingsManager.GraphicsQuality.LOW)
+	_check(is_equal_approx(SettingsManager.get_render_scale(), 0.65), "LOW quality uses 65% 3D render scale")
+	_check(not SettingsManager.use_secondary_lights(), "LOW quality disables secondary lights")
+	_check(not SettingsManager.show_ai_nameplates(), "LOW quality culls non-essential AI nameplates")
+
+	SettingsManager.set_graphics_quality(SettingsManager.GraphicsQuality.MEDIUM)
+	_check(is_equal_approx(SettingsManager.get_render_scale(), 0.80), "MEDIUM quality uses 80% 3D render scale")
+	_check(SettingsManager.use_secondary_lights(), "MEDIUM quality enables secondary lights")
+	_check(not SettingsManager.show_ai_nameplates(), "MEDIUM quality culls non-essential AI nameplates")
+
+	SettingsManager.set_graphics_quality(SettingsManager.GraphicsQuality.HIGH)
+	_check(is_equal_approx(SettingsManager.get_render_scale(), 1.0), "HIGH quality uses 100% 3D render scale")
+	_check(SettingsManager.show_ai_nameplates(), "HIGH quality shows all AI nameplates")
+
+	SettingsManager.set_target_fps(30)
+	_check(SettingsManager.target_fps == 30 and Engine.max_fps == 30, "Target FPS caps Engine.max_fps to 30")
+	SettingsManager.toggle_target_fps()
+	_check(SettingsManager.target_fps == 60 and Engine.max_fps == 60, "Toggle FPS switches back to 60")
+
+	SettingsManager.set_graphics_quality(orig_q)
+	SettingsManager.set_target_fps(orig_fps)
 

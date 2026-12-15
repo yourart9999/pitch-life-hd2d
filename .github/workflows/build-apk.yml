@@ -89,20 +89,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.2-demo"
-          NOTES="ไฟล์ติดตั้งเกม **Pitch & Life HD-2D (Demo v1.2 — FC 26 UI, Strict 3 Modes & 7-Channel Audio)** พร้อมเล่นทันที:
-          - **Android:** โหลดไฟล์ \`PitchLifeHD2D_Demo.apk\` (เวอร์ชัน 1.2.0) ลงมือถือ Android แล้วติดตั้งทับของเดิมได้เลย
+          TAG="v1.3-demo"
+          NOTES="ไฟล์ติดตั้งเกม **Pitch & Life HD-2D (Demo v1.3 — Mobile & PC Performance Optimization)** พร้อมเล่นทันที:
+          - **Android:** โหลดไฟล์ \`PitchLifeHD2D_Demo.apk\` (เวอร์ชัน 1.3.0) ลงมือถือ Android แล้วติดตั้งทับของเดิมได้เลย
           - **Windows PC:** โหลดไฟล์ \`PitchLifeHD2D_Win.exe\` ดับเบิลคลิกเปิดเล่นได้เลย (UI แบบ Responsive ปรับตามหน้าจอมือถือและ PC อัตโนมัติ)
 
-          ### สิ่งที่ปรับปรุงใหม่ใน v1.2
-          1. **ยกเครื่อง UI สไตล์ FC 26 × HD-2D** — การ์ด/ไทล์สะอาดตาอ่านง่ายสบายตา แทนที่ลิสต์ข้อความหนาแน่น พร้อมตัวช่วยสร้างอาชีพ 2 ขั้นตอนที่มีปุ่มเริ่มอาชีพชัดเจนทุกอัตราส่วนจอ (16:9, 19.5:9, 20:9) และชุดไอคอน Pixel Art แทนอิโมจิ
-          2. **แยก 3 โหมดเด็ดขาดชัดเจน** — นักเตะ (เขียว), โค้ช (ฟ้า), บอร์ดบริหาร (ทอง) แยกเมนู แท็บ ข้อมูล HUD เมือง 2.5D และบทบาทในสนามแข่ง 2.5D ออกจากกันอย่างแท้จริง พร้อมระบบผลกระทบที่เชื่อมถึงกันทั้ง 3 ฝ่าย
-          3. **ระบบปรับระดับเสียงละเอียด 7 ช่องแยกอิสระ** — คุมได้ครบทั้งเสียงหลัก, เพลงเมนู/ในเมือง, เพลงแข่งขัน, บรรยากาศสนาม, เสียงในสนามแข่ง, เสียงชีวิตและเหตุการณ์ และเสียงปุ่ม UI พร้อมปุ่มปิดเสียง, ปุ่มทดสอบเสียงสด และพรีเซ็ตบันทึกอัตโนมัติ"
+          ### สิ่งที่ปรับปรุงใหม่ใน v1.3 (ลดแล็ก & ลื่นขึ้นชัดเจน)
+          1. **ลดความละเอียดเรนเดอร์ 3D แยกจาก UI (\`scaling_3d_scale\`)** — ต่ำ 65% / กลาง 80% / สูง 100% ตัวหนังสือและเมนู 2D คมชัด 100% เหมือนเดิม แต่ลดภาระ GPU มือถือลง 35–55%
+          2. **เพิ่มปุ่มสลับเฟรมเรต \`60 FPS / 30 FPS (ประหยัดแบต/ไม่ร้อน)\`** — ปรับได้ทันทีจากหน้าแรกและหน้าตั้งค่า ป้องกันเครื่องร้อนและเฟรมตก
+          3. **ปรับแต่งเงา, แสง และป้ายชื่อ 3D สำหรับมือถือ** — จำกัด Shadow Atlas 1024px + Hard Shadow สไตล์ Pixel Art, ปิด HDR Glow และไฟเสริมในโหมดประหยัด, ซ่อนป้ายชื่อ AI ที่ไม่ได้ครองบอลในโหมดต่ำ/กลาง และแชร์ Mesh/Material ลด Draw Calls
+          4. **ลดภาระ CPU และ Text Re-shaping ภาษาไทย** — แคชเป้าหมาย Waypoint แทนการคำนวณใหม่ 60 ครั้ง/วิ และอัปเดตตัวเลขเวลา/สถิติ/ปุ่มโต้ตอบเฉพาะเมื่อค่าเปลี่ยนจริงเท่านั้น
+          5. **คงฟีเจอร์ครบจาก v1.2** — UI สไตล์ FC 26, หน้าสร้างอาชีพ 2 ขั้นตอนปุ่มเริ่มติดล่าง, แยก 3 บทบาทชัดเจน และระบบปรับเสียงละเอียด 7 ช่อง"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "build/android/${APK_NAME}" "build/pc/PitchLifeHD2D_Win.exe" --clobber
-            gh release edit "$TAG" --title "Pitch & Life HD-2D — Demo v1.2 (FC 26 UI, Strict 3 Modes & 7-Channel Audio)" --notes "$NOTES"
+            gh release edit "$TAG" --title "Pitch & Life HD-2D — Demo v1.3 (Performance Optimized + FC 26 UI)" --notes "$NOTES"
           else
             gh release create "$TAG" "build/android/${APK_NAME}" "build/pc/PitchLifeHD2D_Win.exe" \
-              --title "Pitch & Life HD-2D — Demo v1.2 (FC 26 UI, Strict 3 Modes & 7-Channel Audio)" \
+              --title "Pitch & Life HD-2D — Demo v1.3 (Performance Optimized + FC 26 UI)" \
               --notes "$NOTES"
           fi
