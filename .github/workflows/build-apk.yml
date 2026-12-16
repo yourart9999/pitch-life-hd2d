@@ -89,22 +89,22 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.3-demo"
-          NOTES="ไฟล์ติดตั้งเกม **Pitch & Life HD-2D (Demo v1.3 — Mobile & PC Performance Optimization)** พร้อมเล่นทันที:
-          - **Android:** โหลดไฟล์ \`PitchLifeHD2D_Demo.apk\` (เวอร์ชัน 1.3.0) ลงมือถือ Android แล้วติดตั้งทับของเดิมได้เลย
-          - **Windows PC:** โหลดไฟล์ \`PitchLifeHD2D_Win.exe\` ดับเบิลคลิกเปิดเล่นได้เลย (UI แบบ Responsive ปรับตามหน้าจอมือถือและ PC อัตโนมัติ)
+          TAG="v1.4-m0"
+          NOTES="ไฟล์ติดตั้งเกม **Pitch & Life HD-2D (Demo v1.4 — Sprint M0: แก้ปุ่มกดไม่ติด 7 จุด, Multi-Touch แท้, Atomic Save & Fixed Sub-Step)** พร้อมเล่นทันที:
+          - **Android:** โหลดไฟล์ \`PitchLifeHD2D_Demo.apk\` (เวอร์ชัน 1.4.0) ลงมือถือ Android แล้วติดตั้งทับของเดิมได้เลย
+          - **Windows PC:** โหลดไฟล์ \`PitchLifeHD2D_Win.exe\` ดับเบิลคลิกเปิดเล่นได้เลย
 
-          ### สิ่งที่ปรับปรุงใหม่ใน v1.3 (ลดแล็ก & ลื่นขึ้นชัดเจน)
-          1. **ลดความละเอียดเรนเดอร์ 3D แยกจาก UI (\`scaling_3d_scale\`)** — ต่ำ 65% / กลาง 80% / สูง 100% ตัวหนังสือและเมนู 2D คมชัด 100% เหมือนเดิม แต่ลดภาระ GPU มือถือลง 35–55%
-          2. **เพิ่มปุ่มสลับเฟรมเรต \`60 FPS / 30 FPS (ประหยัดแบต/ไม่ร้อน)\`** — ปรับได้ทันทีจากหน้าแรกและหน้าตั้งค่า ป้องกันเครื่องร้อนและเฟรมตก
-          3. **ปรับแต่งเงา, แสง และป้ายชื่อ 3D สำหรับมือถือ** — จำกัด Shadow Atlas 1024px + Hard Shadow สไตล์ Pixel Art, ปิด HDR Glow และไฟเสริมในโหมดประหยัด, ซ่อนป้ายชื่อ AI ที่ไม่ได้ครองบอลในโหมดต่ำ/กลาง และแชร์ Mesh/Material ลด Draw Calls
-          4. **ลดภาระ CPU และ Text Re-shaping ภาษาไทย** — แคชเป้าหมาย Waypoint แทนการคำนวณใหม่ 60 ครั้ง/วิ และอัปเดตตัวเลขเวลา/สถิติ/ปุ่มโต้ตอบเฉพาะเมื่อค่าเปลี่ยนจริงเท่านั้น
-          5. **คงฟีเจอร์ครบจาก v1.2** — UI สไตล์ FC 26, หน้าสร้างอาชีพ 2 ขั้นตอนปุ่มเริ่มติดล่าง, แยก 3 บทบาทชัดเจน และระบบปรับเสียงละเอียด 7 ช่อง"
+          ### สิ่งที่ซ่อมและอัปเกรดใหม่ใน v1.4 (Sprint M0)
+          1. **ระบบ Multi-Touch แท้บน Android (\`MultiTouchActionButton\`)** — แก้อาการนิ้วซ้ายจับ Joystick แล้วนิ้วขวากด ส่ง/ยิง/ขอบอล/โต้ตอบ ไม่ติด (แยกติดตามนิ้วอิสระ 100% พร้อมแถบคูลดาวน์และป้ายปุ่มเปลี่ยนตามบริบท)
+          2. **ซ่อมครบ 7 ต้นตอปุ่มกดแล้วไม่เกิดผล** — แตะการ์ดเลือกบทบาทติดทั้งใบ, จัดลำดับ Layer ใหม่ไม่ให้ปุ่มสัมผัสทับ HUD/ตัวสำรอง, แตะตึก/NPC 3D ในเมืองเพื่อเดินไปหาได้โดยตรง, การ์ดภารกิจ/นัดถัดไป/ตารางลีก/กระดานแท็กติก 2D กดโต้ตอบได้จริง, จำตำแหน่ง Scroll ไม่ดีดกลับด้านบน, และโมดัลบ้าน/ร้านค้ารีเฟรชตัวเลขเงิน/สถานะสดทันที
+          3. **Atomic Save v2 + สำรอง/กู้คืนเซฟอัตโนมัติ** — เขียนไฟล์แบบ Atomic (\`.tmp\` + \`.bak\`) กู้คืนอัตโนมัติหากแอปปิดกะทันหัน พร้อมปุ่มสำรองและกู้คืนเซฟในหน้าตั้งค่า
+          4. **ฟิสิกส์ Fixed Sub-Step (\`1/60s\`) & 0 Memory Leaks** — เร่งสปีด 2x โดยวิถีบอลไม่เพี้ยน และอุดจุดรั่วหน่วยความจำ/Resource เหลือ 0
+          5. **การเข้าถึง (Accessibility) & แถบวัด FPS** — ปรับขนาดตัวอักษร \`100%/115%/130%\`, ปุ่มปิดการสั่นกล้องตอนแข่ง และแถบวัดประสิทธิภาพสด (\`FPS / ms / Draw Calls / RAM\`)"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "build/android/${APK_NAME}" "build/pc/PitchLifeHD2D_Win.exe" --clobber
-            gh release edit "$TAG" --title "Pitch & Life HD-2D — Demo v1.3 (Performance Optimized + FC 26 UI)" --notes "$NOTES"
+            gh release edit "$TAG" --title "Pitch & Life HD-2D — Demo v1.4 (Sprint M0: Multi-Touch, Dead-Click Fixes & Atomic Save)" --notes "$NOTES"
           else
             gh release create "$TAG" "build/android/${APK_NAME}" "build/pc/PitchLifeHD2D_Win.exe" \
-              --title "Pitch & Life HD-2D — Demo v1.3 (Performance Optimized + FC 26 UI)" \
+              --title "Pitch & Life HD-2D — Demo v1.4 (Sprint M0: Multi-Touch, Dead-Click Fixes & Atomic Save)" \
               --notes "$NOTES"
           fi

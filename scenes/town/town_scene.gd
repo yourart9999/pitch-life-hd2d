@@ -24,6 +24,8 @@ var _nearest_interactable: Dictionary = {}
 var _last_prompt_id: String = "__init__"
 var _cached_waypoint_pos: Vector3 = Vector3.ZERO
 var _has_waypoint_target: bool = false
+var _tap_target_item: Dictionary = {}
+var _has_tap_target: bool = false
 var _shared_door_mesh: CylinderMesh
 var _shared_door_mat: StandardMaterial3D
 var _shared_lamp_pole_mesh: CylinderMesh
@@ -33,6 +35,7 @@ var _shared_lamp_bulb_mat: StandardMaterial3D
 
 # UI Layers
 var _meta_overlay: MetaOverlay
+var _perf_overlay: PerfOverlay
 var _hud_layer: CanvasLayer
 var _modal_layer: CanvasLayer
 var _touch_ui: TouchControlsOverlay
@@ -635,11 +638,19 @@ func _build_hud() -> void:
 	_audio_btn.pressed.connect(_open_audio_modal)
 	tr_btns.add_child(_audio_btn)
 
-	# Next Objective Guide Card (auto-sizing with wrapping body label)
+	# Next Objective Guide Card (interactive! tap to jump directly to objective!)
 	_objective_panel = PanelContainer.new()
+	_objective_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_objective_panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	_objective_panel.add_theme_stylebox_override("panel", UIFactory.make_panel_style(UITokens.BG_SURFACE, UITokens.COL_GOLD, 10, 8, false))
+	_objective_panel.gui_input.connect(func(ev: InputEvent) -> void:
+		var tapped: bool = (ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT) or (ev is InputEventScreenTouch and ev.pressed)
+		if tapped:
+			_activate_current_objective()
+	)
 	tr_v.add_child(_objective_panel)
 	_objective_lbl = UIFactory.make_body_label("", 13, UITokens.TEXT_PRIMARY)
+	_objective_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_objective_panel.add_child(_objective_lbl)
 
 	# PC Extended Only: Role-Specific Live Right Mini-Dashboard
@@ -696,6 +707,9 @@ func _build_hud() -> void:
 	_touch_ui = TouchControlsOverlay.new()
 	_touch_ui.control_mode = "town"
 	add_child(_touch_ui)
+
+	_perf_overlay = PerfOverlay.new()
+	add_child(_perf_overlay)
 
 	_refresh_platform_hud()
 
@@ -913,8 +927,67 @@ func _show_toast(msg: String, kind: String = "info") -> void:
 	)
 
 
+func _has_blocking_modal() -> bool:
+	return is_instance_valid(_active_modal) and not _active_modal.is_queued_for_deletion()
+
+
+func _activate_current_objective() -> void:
+	if _has_blocking_modal():
+		return
+	AudioManager.play_sfx("sfx_tab")
+	var obj: Dictionary = RoleSystem.get_next_objective(GameState)
+	var zone: String = str(obj.get("target_zone", ""))
+	var tab: String = str(obj.get("hub_tab", ""))
+	if zone == "zone_stadium":
+		_open_stadium_modal()
+	elif tab != "":
+		_open_phone_hub_section(tab)
+	else:
+		_open_phone_hub()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _has_blocking_modal() or not is_instance_valid(_camera):
+		return
+	var tap_pos := Vector2(-1.0, -1.0)
+	if event is InputEventScreenTouch and event.pressed:
+		tap_pos = (event as InputEventScreenTouch).position
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		tap_pos = (event as InputEventMouseButton).position
+	else:
+		return
+
+	# Raycast tap onto ground plane (y = 0) and match nearest building/NPC
+	var ro: Vector3 = _camera.project_ray_origin(tap_pos)
+	var rd: Vector3 = _camera.project_ray_normal(tap_pos)
+	if absf(rd.y) < 0.001:
+		return
+	var t: float = -ro.y / rd.y
+	if t <= 0.0 or t > 80.0:
+		return
+	var hit: Vector3 = ro + rd * t
+	var picked: Dictionary = {}
+	var best_d: float = 4.0
+	for it: Dictionary in _interactables:
+		var max_r: float = 2.0 if str(it["type"]) == "npc" else 3.8
+		var d: float = Vector2(hit.x - it["pos"].x, hit.z - it["pos"].z).length()
+		if d < max_r and d < best_d:
+			best_d = d
+			picked = it
+	if not picked.is_empty():
+		var dist_player: float = _player.position.distance_to(picked["pos"])
+		if dist_player <= 3.0:
+			_nearest_interactable = picked
+			_trigger_nearest_interaction()
+		else:
+			_tap_target_item = picked
+			_has_tap_target = true
+			_show_toast("กำลังเดินไปหา %s..." % str(picked["name"]), "info")
+		get_viewport().set_input_as_handled()
+
+
 func _physics_process(delta: float) -> void:
-	if is_instance_valid(_active_modal):
+	if _has_blocking_modal():
 		return
 
 	if Input.is_action_just_pressed(&"action_menu"):
@@ -925,12 +998,31 @@ func _physics_process(delta: float) -> void:
 	var sprinting: bool = Input.is_action_pressed(&"action_sprint")
 	var spd: float = 7.4 if sprinting else 5.0
 	if mv.length() > 0.05:
+		_has_tap_target = false
 		var dir := Vector3(mv.x, 0.0, mv.y).normalized()
 		_player_facing = dir
 		_player.position += dir * spd * delta
 		_player.position.x = clampf(_player.position.x, -15.5, 15.5)
 		_player.position.z = clampf(_player.position.z, -3.2, 5.2)
 		_player_anim += delta * (9.0 if sprinting else 6.5)
+		_player_sprite.frame = 1 if (int(_player_anim) % 2 == 0) else 2
+		if absf(dir.x) > 0.1:
+			_player_sprite.flip_h = dir.x < 0.0
+	elif _has_tap_target and not _tap_target_item.is_empty():
+		var diff: Vector3 = _tap_target_item["pos"] - _player.position
+		diff.y = 0.0
+		if diff.length() <= 2.1:
+			_has_tap_target = false
+			_nearest_interactable = _tap_target_item
+			_player_sprite.frame = 0
+			_trigger_nearest_interaction()
+			return
+		var dir: Vector3 = diff.normalized()
+		_player_facing = dir
+		_player.position += dir * 6.2 * delta
+		_player.position.x = clampf(_player.position.x, -15.5, 15.5)
+		_player.position.z = clampf(_player.position.z, -3.2, 5.2)
+		_player_anim += delta * 7.8
 		_player_sprite.frame = 1 if (int(_player_anim) % 2 == 0) else 2
 		if absf(dir.x) > 0.1:
 			_player_sprite.flip_h = dir.x < 0.0
@@ -1094,11 +1186,11 @@ func _make_modal_card(title: String, min_w: int = 580, icon_key: String = "") ->
 
 	_set_modal(root)
 	UIFactory.animate_enter(card)
-	return {"root": root, "body": body, "msg": msg_lbl}
+	return {"root": root, "body": body, "msg": msg_lbl, "title_lbl": tl}
 
 
 func _open_phone_hub() -> void:
-	if is_instance_valid(_active_modal):
+	if _has_blocking_modal():
 		return
 	AudioManager.play_sfx("sfx_tab")
 	var hub := PhoneHubModal.new()
@@ -1118,7 +1210,7 @@ func _open_phone_hub_section(section_id: String) -> void:
 
 
 func _open_audio_modal() -> void:
-	if is_instance_valid(_active_modal):
+	if _has_blocking_modal():
 		return
 	AudioManager.play_sfx("sfx_tab")
 	if _touch_ui:
@@ -1196,17 +1288,23 @@ func _open_home_modal() -> void:
 		body_b.add_child(b_bc)
 		return
 
-	# Player Mode: Personal 24h Life Sim Home
+	# Player Mode: Personal 24h Life Sim Home (with live-updating status readout!)
 	var ui: Dictionary = _make_modal_card(heading, 580, "home")
 	var body: VBoxContainer = ui["body"]
 	var msg: Label = ui["msg"]
 
-	var status_s: String = "พลังงาน: %d | อิ่ม: %d | สะอาด: %d | บิลส่วนตัวค้างจ่าย: %d บาท" % [GameState.energy, GameState.hunger, GameState.hygiene, GameState.unpaid_bills]
-	if GameState.power_outage:
-		status_s += "\n[คำเตือน] ไฟดับเพราะค้างค่าไฟ! นอนหลับฟื้นแรงน้อยลง 45%"
-	if GameState.water_outage:
-		status_s += "\n[คำเตือน] น้ำไม่ไหลเพราะค้างค่าน้ำ! อาบน้ำไม่ได้จนกว่าจะจ่ายบิล"
-	body.add_child(UIFactory.make_body_label(status_s, 15, UITokens.TEXT_PRIMARY))
+	var status_lbl := UIFactory.make_body_label("", 15, UITokens.TEXT_PRIMARY)
+	var sync_home_status := func() -> void:
+		var s: String = "เงินส่วนตัว: %d บ. | พลังงาน: %d | อิ่ม: %d | สะอาด: %d | บิลค้างจ่าย: %d บ." % [
+			GameState.personal_cash, GameState.energy, GameState.hunger, GameState.hygiene, GameState.unpaid_bills
+		]
+		if GameState.power_outage:
+			s += "\n[คำเตือน] ไฟดับเพราะค้างค่าไฟ! นอนหลับฟื้นแรงน้อยลง 45%"
+		if GameState.water_outage:
+			s += "\n[คำเตือน] น้ำไม่ไหลเพราะค้างค่าน้ำ! อาบน้ำไม่ได้จนกว่าจะจ่ายบิล"
+		status_lbl.text = s
+	sync_home_status.call()
+	body.add_child(status_lbl)
 
 	var b_sleep := UIFactory.make_button("เข้านอน (ขึ้นวันใหม่ + ฟื้นพลังงาน)", UITokens.COL_INFO, 50, 16, "sleep")
 	b_sleep.pressed.connect(func() -> void:
@@ -1220,7 +1318,10 @@ func _open_home_modal() -> void:
 	b_shower.pressed.connect(func() -> void:
 		var r: Dictionary = GameState.do_shower()
 		msg.text = str(r["message"])
+		msg.add_theme_color_override("font_color", UITokens.COL_SUCCESS if bool(r.get("ok", false)) else UITokens.COL_DANGER)
 		msg.visible = true
+		sync_home_status.call()
+		_refresh_hud()
 	)
 	body.add_child(b_shower)
 
@@ -1228,7 +1329,10 @@ func _open_home_modal() -> void:
 	b_cook.pressed.connect(func() -> void:
 		var r: Dictionary = GameState.do_cook_home()
 		msg.text = str(r["message"])
+		msg.add_theme_color_override("font_color", UITokens.COL_SUCCESS if bool(r.get("ok", false)) else UITokens.COL_DANGER)
 		msg.visible = true
+		sync_home_status.call()
+		_refresh_hud()
 	)
 	body.add_child(b_cook)
 
@@ -1237,9 +1341,12 @@ func _open_home_modal() -> void:
 		b_pay.pressed.connect(func() -> void:
 			var r: Dictionary = GameState.pay_all_bills()
 			msg.text = str(r["message"])
+			msg.add_theme_color_override("font_color", UITokens.COL_SUCCESS if bool(r.get("ok", false)) else UITokens.COL_DANGER)
 			msg.visible = true
 			if bool(r["ok"]):
 				b_pay.disabled = true
+			sync_home_status.call()
+			_refresh_hud()
 		)
 		body.add_child(b_pay)
 
@@ -1250,6 +1357,10 @@ func _open_shop_modal() -> void:
 	var ui: Dictionary = _make_modal_card("%s (เงินส่วนตัว: %d บาท)" % [heading, GameState.personal_cash], 640, "shop")
 	var body: VBoxContainer = ui["body"]
 	var msg: Label = ui["msg"]
+	var title_lbl: Label = ui["title_lbl"]
+	var sync_shop_hdr := func() -> void:
+		title_lbl.text = "%s (เงินส่วนตัว: %d บาท | กระเป๋าของฝาก: %d ชิ้น)" % [heading, GameState.personal_cash, GameState.gift_inventory.size()]
+		_refresh_hud()
 
 	if GameState.role == "player":
 		body.add_child(UIFactory.make_body_label("อาหาร & อุปกรณ์ (ค่าครองชีพเมือง x%.2f)" % float(city["food_mult"]), 15, UITokens.COL_GOLD))
@@ -1260,7 +1371,9 @@ func _open_shop_modal() -> void:
 			b.pressed.connect(func() -> void:
 				var r: Dictionary = GameState.buy_consumable(item)
 				msg.text = "%s (เงินเหลือ %d บาท)" % [str(r["message"]), GameState.personal_cash]
+				msg.add_theme_color_override("font_color", UITokens.COL_SUCCESS if bool(r.get("ok", false)) else UITokens.COL_DANGER)
 				msg.visible = true
+				sync_shop_hdr.call()
 			)
 			body.add_child(b)
 
@@ -1272,7 +1385,9 @@ func _open_shop_modal() -> void:
 		b.pressed.connect(func() -> void:
 			var r: Dictionary = GameState.buy_gift(gift)
 			msg.text = "%s (ในกระเป๋า %d ชิ้น)" % [str(r["message"]), GameState.gift_inventory.size()]
+			msg.add_theme_color_override("font_color", UITokens.COL_SUCCESS if bool(r.get("ok", false)) else UITokens.COL_DANGER)
 			msg.visible = true
+			sync_shop_hdr.call()
 		)
 		body.add_child(b)
 

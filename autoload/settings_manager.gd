@@ -5,6 +5,7 @@ extends Node
 ## - Gameplay options
 
 signal audio_settings_changed
+signal accessibility_changed
 
 enum GraphicsQuality {
 	LOW = 0,     # Blob shadows, no glow, lightweight for budget Android phones
@@ -63,6 +64,9 @@ const AUDIO_PRESETS: Array[Dictionary] = [
 
 var graphics_quality: int = GraphicsQuality.MEDIUM
 var target_fps: int = 60
+var screen_shake_enabled: bool = true
+var ui_text_scale: float = 1.0 # 1.0 | 1.15 | 1.30
+var show_perf_overlay: bool = false
 var channel_volumes: Dictionary = {}
 var channel_mutes: Dictionary = {}
 var match_duration_seconds: float = 90.0 # Snappy 90-second full match (45s/half) for demo
@@ -80,7 +84,12 @@ func _ready() -> void:
 		graphics_quality = GraphicsQuality.HIGH
 	_reset_channel_dicts()
 	load_settings()
+	UIFactory.text_scale = ui_text_scale
 	apply_runtime_performance()
+
+
+func _exit_tree() -> void:
+	UITokens.clear_caches()
 
 
 func _reset_channel_dicts() -> void:
@@ -216,10 +225,58 @@ func show_ai_nameplates() -> bool:
 	return graphics_quality >= GraphicsQuality.HIGH
 
 
+func set_screen_shake_enabled(enabled: bool) -> void:
+	screen_shake_enabled = enabled
+	save_settings()
+	accessibility_changed.emit()
+
+
+func toggle_screen_shake() -> void:
+	set_screen_shake_enabled(not screen_shake_enabled)
+
+
+func set_ui_text_scale(scale_val: float) -> void:
+	if scale_val >= 1.25:
+		ui_text_scale = 1.30
+	elif scale_val >= 1.10:
+		ui_text_scale = 1.15
+	else:
+		ui_text_scale = 1.0
+	UIFactory.text_scale = ui_text_scale
+	save_settings()
+	accessibility_changed.emit()
+
+
+func cycle_ui_text_scale() -> void:
+	if ui_text_scale < 1.10:
+		set_ui_text_scale(1.15)
+	elif ui_text_scale < 1.25:
+		set_ui_text_scale(1.30)
+	else:
+		set_ui_text_scale(1.0)
+
+
+func get_text_scale_label() -> String:
+	return "%d%%" % int(round(ui_text_scale * 100.0))
+
+
+func set_show_perf_overlay(enabled: bool) -> void:
+	show_perf_overlay = enabled
+	save_settings()
+	accessibility_changed.emit()
+
+
+func toggle_perf_overlay() -> void:
+	set_show_perf_overlay(not show_perf_overlay)
+
+
 func save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("graphics", "quality", graphics_quality)
 	cfg.set_value("graphics", "target_fps", target_fps)
+	cfg.set_value("accessibility", "screen_shake", screen_shake_enabled)
+	cfg.set_value("accessibility", "ui_text_scale", ui_text_scale)
+	cfg.set_value("accessibility", "show_perf_overlay", show_perf_overlay)
 	for k: String in channel_volumes.keys():
 		cfg.set_value("audio_volume", k, channel_volumes[k])
 		cfg.set_value("audio_mute", k, channel_mutes.get(k, false))
@@ -240,6 +297,11 @@ func load_settings() -> void:
 		return
 	graphics_quality = int(cfg.get_value("graphics", "quality", graphics_quality))
 	target_fps = 30 if int(cfg.get_value("graphics", "target_fps", target_fps)) <= 30 else 60
+	screen_shake_enabled = bool(cfg.get_value("accessibility", "screen_shake", true))
+	var loaded_scale: float = float(cfg.get_value("accessibility", "ui_text_scale", 1.0))
+	ui_text_scale = 1.30 if loaded_scale >= 1.25 else (1.15 if loaded_scale >= 1.10 else 1.0)
+	UIFactory.text_scale = ui_text_scale
+	show_perf_overlay = bool(cfg.get_value("accessibility", "show_perf_overlay", false))
 	if cfg.has_section("audio_volume"):
 		for k: String in channel_volumes.keys():
 			channel_volumes[k] = clampf(float(cfg.get_value("audio_volume", k, channel_volumes[k])), 0.0, 1.0)

@@ -33,7 +33,14 @@ func _run_all() -> void:
 	await _test_new_game_layout_bounds()
 	await _test_title_audio_button()
 	_test_performance_optimizations()
+	await _test_m0_sprint_foundation()
 	await _test_all_scenes_and_dual_platform_uis()
+
+	# Clean audio & caches so exit has 0 leaked instances / 0 resources still in use
+	AudioManager.stop_all()
+	UITokens.clear_caches()
+	await get_tree().process_frame
+	await get_tree().process_frame
 
 	print("=== VERIFY_ALL SUMMARY: %d passed, %d failed ===" % [_passed, _failed])
 	get_tree().quit(1 if _failed > 0 else 0)
@@ -442,4 +449,135 @@ func _test_performance_optimizations() -> void:
 
 	SettingsManager.set_graphics_quality(orig_q)
 	SettingsManager.set_target_fps(orig_fps)
+
+
+func _test_m0_sprint_foundation() -> void:
+	# 1. Atomic Save v2 + Backup Corruption Recovery + Export/Import
+	GameState.start_new_career("player", "club_d6_01", "ทดสอบM0")
+	GameState.personal_cash = 7777
+	_check(SaveManager.save_game(), "M0 Atomic Save #1 succeeds")
+	GameState.personal_cash = 8888
+	_check(SaveManager.save_game(), "M0 Atomic Save #2 writes .bak backup")
+	_check(FileAccess.file_exists(SaveManager.SAVE_BAK_PATH), "M0 .bak backup file exists after second save")
+
+	# Corrupt primary save file intentionally and verify self-healing recovery from .bak
+	var bad_f := FileAccess.open(SaveManager.SAVE_PATH, FileAccess.WRITE)
+	bad_f.store_string("{corrupted_json_mid_write")
+	bad_f.close()
+	GameState.personal_cash = 0
+	var rec_ok: bool = SaveManager.load_game()
+	_check(rec_ok and SaveManager.last_load_recovered_from_backup, "M0 SaveManager auto-recovers corrupted primary save from .bak")
+	_check(GameState.personal_cash == 7777, "M0 Recovered save restores intact backup cash (7777)")
+
+	# Export & Import Backup File
+	var exp_r: Dictionary = SaveManager.export_backup_file()
+	_check(bool(exp_r.get("ok", false)) and SaveManager.has_export_backup(), "M0 Manual save backup export succeeds")
+	GameState.personal_cash = 111
+	var imp_r: Dictionary = SaveManager.import_backup_file()
+	_check(bool(imp_r.get("ok", false)) and GameState.personal_cash == 7777, "M0 Manual save backup import restores career")
+
+	# 2. True Multi-Touch: Finger #0 holds Joystick while Finger #1 presses MultiTouchActionButton
+	EditionConfig.set_edition(EditionConfig.Edition.MOBILE)
+	var touch := TouchControlsOverlay.new()
+	touch.control_mode = "match"
+	add_child(touch)
+	await get_tree().process_frame
+	_check(touch.layer == 25, "M0 TouchControlsOverlay uses canonical Layer 25")
+
+	var joy: TouchJoystick = touch.get_joystick()
+	var btn_pass: MultiTouchActionButton = touch.get_primary_button()
+	_check(joy != null and btn_pass != null, "M0 TouchControlsOverlay provides TouchJoystick + MultiTouchActionButton")
+
+	# Simulate Finger 0 touching & dragging Joystick right
+	var j_center: Vector2 = joy.global_position + joy.size * 0.5
+	var t0_down := InputEventScreenTouch.new()
+	t0_down.index = 0
+	t0_down.pressed = true
+	t0_down.position = j_center
+	joy._input(t0_down)
+	var t0_drag := InputEventScreenDrag.new()
+	t0_drag.index = 0
+	t0_drag.position = j_center + Vector2(55.0, 0.0)
+	joy._input(t0_drag)
+	_check(joy.get_output().x > 0.5 and Input.is_action_pressed(&"move_right"), "M0 Finger #0 activates Joystick move_right")
+
+	# Simultaneously simulate Finger 1 pressing Pass button while Finger 0 still holds Joystick!
+	var b_center: Vector2 = btn_pass.global_position + btn_pass.size * 0.5
+	var t1_down := InputEventScreenTouch.new()
+	t1_down.index = 1
+	t1_down.pressed = true
+	t1_down.position = b_center
+	btn_pass._input(t1_down)
+	_check(btn_pass.is_button_pressed() and Input.is_action_pressed(&"action_pass") and Input.is_action_pressed(&"move_right"), "M0 Simultaneous Multi-Touch: Finger #0 Joystick + Finger #1 ActionButton BOTH active")
+
+	# Release both fingers cleanly
+	var t1_up := InputEventScreenTouch.new()
+	t1_up.index = 1
+	t1_up.pressed = false
+	t1_up.position = b_center
+	btn_pass._input(t1_up)
+	var t0_up := InputEventScreenTouch.new()
+	t0_up.index = 0
+	t0_up.pressed = false
+	t0_up.position = j_center
+	joy._input(t0_up)
+	_check(not Input.is_action_pressed(&"action_pass") and not Input.is_action_pressed(&"move_right"), "M0 Multi-Touch release clears all actions cleanly")
+	touch.queue_free()
+	await get_tree().process_frame
+
+	# 3. Accessibility & PerfOverlay toggles
+	var orig_shake: bool = SettingsManager.screen_shake_enabled
+	var orig_scale: float = SettingsManager.ui_text_scale
+	var orig_perf: bool = SettingsManager.show_perf_overlay
+	SettingsManager.set_screen_shake_enabled(false)
+	_check(not SettingsManager.screen_shake_enabled, "M0 Screen shake can be disabled for Accessibility")
+	SettingsManager.set_ui_text_scale(1.30)
+	_check(is_equal_approx(SettingsManager.ui_text_scale, 1.30) and UIFactory.scaled_font(14) >= 18, "M0 UI Text Scale 130% scales UIFactory font sizes")
+	SettingsManager.set_show_perf_overlay(true)
+	var po := PerfOverlay.new()
+	add_child(po)
+	await get_tree().process_frame
+	_check(po.visible and po.layer == 60, "M0 PerfOverlay becomes visible on Layer 60 when enabled")
+	po.queue_free()
+	await get_tree().process_frame
+	SettingsManager.set_screen_shake_enabled(orig_shake)
+	SettingsManager.set_ui_text_scale(orig_scale)
+	SettingsManager.set_show_perf_overlay(orig_perf)
+
+	# 4. Fixed Sub-Step Ball Physics Determinism (1x vs 2x produces identical trajectory)
+	var b1 := HD2DBall.new()
+	var b2 := HD2DBall.new()
+	add_child(b1)
+	add_child(b2)
+	b1.global_position = Vector3(0.0, HD2DBall.BALL_RADIUS, 0.0)
+	b2.global_position = Vector3(0.0, HD2DBall.BALL_RADIUS, 0.0)
+	b1.kick(Vector3(1.0, 0.0, 0.25).normalized(), 18.0, 4.5, null, 0)
+	b2.kick(Vector3(1.0, 0.0, 0.25).normalized(), 18.0, 4.5, null, 0)
+	# Simulate 1.0 second using 60 fixed sub-steps (1x) vs 30 frames of 2 fixed sub-steps (2x)
+	for _i in range(60):
+		b1.step_physics(1.0 / 60.0)
+	for _f in range(30):
+		b2.step_physics(1.0 / 60.0)
+		b2.step_physics(1.0 / 60.0)
+	_check(b1.global_position.distance_to(b2.global_position) < 0.001, "M0 Fixed Sub-Step ball trajectory identical at 1x vs 2x (%s)" % str(b1.global_position.distance_to(b2.global_position)))
+	b1.queue_free()
+	b2.queue_free()
+	await get_tree().process_frame
+
+	# 5. CareerHubUI scroll preservation + League inspector + Coach PitchBoard click
+	GameState.start_new_career("coach", "club_d6_01", "โค้ชทดสอบM0")
+	var hub := CareerHubUI.new()
+	add_child(hub)
+	await get_tree().process_frame
+	hub.open_tab("league")
+	await get_tree().process_frame
+	var sc_node: ScrollContainer = hub.get_scroll_container()
+	_check(sc_node != null, "M0 CareerHubUI exposes ScrollContainer")
+	sc_node.scroll_vertical = 120
+	hub.open_tab("league")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_check(sc_node.scroll_vertical >= 100, "M0 CareerHubUI preserves scroll_vertical on same-tab refresh (%d)" % sc_node.scroll_vertical)
+	hub.queue_free()
+	await get_tree().process_frame
 

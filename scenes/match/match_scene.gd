@@ -49,15 +49,22 @@ var _refused_passes: int = 0
 var _poss_us_time: float = 0.0
 var _poss_them_time: float = 0.0
 var _live_formation: int = 0
+const FIXED_DT: float = 1.0 / 60.0
+const MAX_SUBSTEPS: int = 6
+
 var _live_mentality: int = 1
 var _live_pressing: int = 1
 var _shout_cooldown: float = 0.0
+var _sim_accum: float = 0.0
+var _last_touch_context: String = ""
 
 # HUD & 4-Layer UI references
 var _meta_overlay: MetaOverlay
+var _perf_overlay: PerfOverlay
 var _aim_arrow: MeshInstance3D
 var _arc_dots: Array[MeshInstance3D] = []
 var _hud_layer: CanvasLayer
+var _modal_layer: CanvasLayer
 var _score_lbl: Label
 var _clock_lbl: Label
 var _stamina_bar: ProgressBar
@@ -123,11 +130,12 @@ func _open_audio_modal() -> void:
 	if _touch_ui:
 		_touch_ui.reset_inputs()
 		_touch_ui.visible = false
-	_audio_modal = AudioSettingsPanel.open_modal(_hud_layer, true)
+	var target_layer: Node = _modal_layer if is_instance_valid(_modal_layer) else _hud_layer
+	_audio_modal = AudioSettingsPanel.open_modal(target_layer, true)
 	_audio_modal.closed.connect(func() -> void:
 		_audio_modal = null
-		if _touch_ui and not _match_over:
-			_touch_ui.visible = true
+		if _touch_ui and not _match_over and not _on_bench:
+			_touch_ui.visible = EditionConfig.should_show_touch_controls()
 	)
 
 
@@ -489,10 +497,14 @@ func _build_hud() -> void:
 		add_child(dm)
 		_arc_dots.append(dm)
 
-	# 3. Non-Diegetic HUD Layer (Strictly Separated per Role & Platform!)
+	# 3. Non-Diegetic HUD Layer (Layer 20 < Touch Layer 25 < Modals Layer 40)
 	_hud_layer = CanvasLayer.new()
 	_hud_layer.layer = 20
 	add_child(_hud_layer)
+
+	_modal_layer = CanvasLayer.new()
+	_modal_layer.layer = 40
+	add_child(_modal_layer)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -700,11 +712,13 @@ func _build_hud() -> void:
 	_banner_lbl.visible = false
 	root_box.add_child(_banner_lbl)
 
-	# Player Mode Controls: Touch Controls on Mobile vs Crisp Key Hints on PC!
+	# Player Mode Controls: Touch Controls on Mobile (hidden while benched!) vs Crisp Key Hints on PC!
 	if role_str == "player":
 		_touch_ui = TouchControlsOverlay.new()
 		_touch_ui.control_mode = "match"
 		add_child(_touch_ui)
+		if _on_bench:
+			_touch_ui.visible = false
 		if EditionConfig.is_pc_extended() and not EditionConfig.should_show_touch_controls():
 			var pc_keys := PanelContainer.new()
 			pc_keys.add_theme_stylebox_override("panel", UIFactory.make_panel_style(Color(0.04, 0.06, 0.11, 0.80), Color(0.24, 0.30, 0.42, 0.6), 8, 6, false))
@@ -718,6 +732,9 @@ func _build_hud() -> void:
 			pc_keys.offset_bottom = 0
 			pc_keys.add_child(UIFactory.make_label("[WASD] วิ่ง • [J/Space] ส่ง/แย่ง • [K ค้าง] ยิง • [Q] ขอบอล • [Esc] เสียง", 13, UITokens.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
 			root_box.add_child(pc_keys)
+
+	_perf_overlay = PerfOverlay.new()
+	add_child(_perf_overlay)
 
 	_update_scoreboard_text()
 
@@ -761,7 +778,6 @@ func _physics_process(delta: float) -> void:
 	if _match_over:
 		return
 
-	var dt: float = delta * _sim_speed
 	if _goal_pause_timer > 0.0:
 		_goal_pause_timer -= delta
 		_update_camera(delta)
@@ -780,6 +796,27 @@ func _physics_process(delta: float) -> void:
 					_shout_boost_btn.disabled = false
 					_shout_boost_btn.text = "ปลุกใจทีม!"
 
+	# Capture one-shot button edge inputs once per frame (never double-fires on 2x sub-steps!)
+	var call_pressed: bool = Input.is_action_just_pressed(&"action_call_ball")
+	var pass_pressed: bool = Input.is_action_just_pressed(&"action_pass")
+	var shoot_just_pressed: bool = Input.is_action_just_pressed(&"action_shoot")
+
+	# Fixed Sub-Step Simulation (keeps physics identical at 1x, 2x, 4x speeds!)
+	_sim_accum += minf(delta, 0.05) * _sim_speed
+	var steps: int = 0
+	while _sim_accum >= FIXED_DT and steps < MAX_SUBSTEPS:
+		_sim_accum -= FIXED_DT
+		steps += 1
+		_step_match_fixed(FIXED_DT, call_pressed and steps == 1, pass_pressed and steps == 1, shoot_just_pressed and steps == 1)
+		if _match_over or _goal_pause_timer > 0.0:
+			_sim_accum = 0.0
+			break
+
+	_update_camera(delta)
+	_update_live_hud(delta)
+
+
+func _step_match_fixed(dt: float, call_pressed: bool = false, pass_pressed: bool = false, shoot_just_pressed: bool = false) -> void:
 	_elapsed += dt
 	var minute: int = clampi(int((_elapsed / _match_seconds_total) * 90.0), 0, 90)
 	if minute != _last_clock_minute:
@@ -792,6 +829,8 @@ func _physics_process(delta: float) -> void:
 		_on_bench = false
 		if is_instance_valid(_bench_panel):
 			_bench_panel.visible = false
+		if _touch_ui and not is_instance_valid(_audio_modal):
+			_touch_ui.visible = EditionConfig.should_show_touch_controls()
 		for p: HD2DFootballer in _players:
 			if p.team_id == 0 and not p.is_goalkeeper:
 				p.set_user_controlled(true, GameState.player_name, "res://assets/sprites/player.png")
@@ -812,11 +851,11 @@ func _physics_process(delta: float) -> void:
 		return
 
 	if _call_ball_timer > 0.0:
-		_call_ball_timer -= delta
+		_call_ball_timer = maxf(0.0, _call_ball_timer - dt)
 
 	# Handle user input (Player Mode)
 	if is_instance_valid(_user_player) and not _on_bench:
-		_process_user_player(dt)
+		_process_user_player(dt, call_pressed, pass_pressed, shoot_just_pressed)
 
 	# Handle all AI players
 	for p: HD2DFootballer in _players:
@@ -837,11 +876,8 @@ func _physics_process(delta: float) -> void:
 	if goal_result != 0:
 		_on_goal_scored(goal_result)
 
-	_update_camera(delta)
-	_update_live_hud(delta)
 
-
-func _process_user_player(dt: float) -> void:
+func _process_user_player(dt: float, call_pressed: bool = false, pass_pressed: bool = false, shoot_just_pressed: bool = false) -> void:
 	var move_v: Vector2 = Input.get_vector(&"move_left", &"move_right", &"move_up", &"move_down")
 	var sprinting: bool = Input.is_action_pressed(&"action_sprint")
 	var spd: float = _user_player.get_move_speed(sprinting)
@@ -849,25 +885,32 @@ func _process_user_player(dt: float) -> void:
 
 	var has_ball: bool = (_ball.owner_player == _user_player)
 
-	# Call for ball when teammate has possession!
-	if Input.is_action_just_pressed(&"action_call_ball") and not has_ball:
-		_call_ball_timer = 1.6
-		_user_player.show_bubble("ส่งมาตรงนี้!", Color(0.55, 0.92, 1.0), 1.0)
-		AudioManager.play_sfx("sfx_click")
+	# Call for ball (always gives instant clear feedback!)
+	if call_pressed:
+		if has_ball:
+			_user_player.show_bubble("บอลอยู่ที่คุณแล้ว!", Color(0.95, 0.85, 0.45), 0.8)
+			AudioManager.play_sfx("sfx_click")
+		elif is_instance_valid(_ball.owner_player) and (_ball.owner_player as HD2DFootballer).team_id == 1:
+			_user_player.show_bubble("เข้าบีบแย่งบอล!", Color(1.0, 0.72, 0.45), 0.9)
+			AudioManager.play_sfx("sfx_click")
+		else:
+			_call_ball_timer = 1.6
+			_user_player.show_bubble("ส่งมาตรงนี้!", Color(0.55, 0.92, 1.0), 1.0)
+			AudioManager.play_sfx("sfx_click")
 
 	# Pass or Tackle
-	if Input.is_action_just_pressed(&"action_pass"):
+	if pass_pressed:
 		if has_ball:
 			_execute_pass(_user_player)
 		else:
 			_attempt_tackle(_user_player)
 
-	# Charge & Release Shoot (or Slide Tackle if defending)
+	# Charge & Release Shoot (or Tackle if defending)
 	if Input.is_action_pressed(&"action_shoot"):
 		if has_ball:
 			_is_charging_shot = true
 			_shot_charge = minf(100.0, _shot_charge + dt * 115.0)
-		elif Input.is_action_just_pressed(&"action_shoot"):
+		elif shoot_just_pressed:
 			_attempt_tackle(_user_player)
 	elif _is_charging_shot:
 		_is_charging_shot = false
@@ -917,14 +960,23 @@ func _attempt_tackle(tackler: HD2DFootballer) -> void:
 		return
 	tackler.tackle_cooldown = 0.75
 	tackler.trigger_kick_anim()
+	# Visible lunge burst so tackle ALWAYS feels responsive even if out of range
+	var lunge_dir: Vector3 = tackler.facing_dir.normalized()
+	tackler.global_position += lunge_dir * 0.55
+	tackler.global_position.x = clampf(tackler.global_position.x, -HD2DBall.PITCH_HALF_X + 0.5, HD2DBall.PITCH_HALF_X - 0.5)
+	tackler.global_position.z = clampf(tackler.global_position.z, -HD2DBall.PITCH_HALF_Z + 0.5, HD2DBall.PITCH_HALF_Z - 0.5)
 	if is_instance_valid(_ball.owner_player) and _ball.owner_player != tackler:
 		var victim: HD2DFootballer = _ball.owner_player as HD2DFootballer
-		if victim.team_id != tackler.team_id and tackler.global_position.distance_to(victim.global_position) < 2.2:
+		if victim.team_id != tackler.team_id and tackler.global_position.distance_to(victim.global_position) < 2.35:
 			_ball.owner_player = tackler
 			_ball.record_touch(tackler, tackler.team_id)
 			_ball.pickup_cooldown = 0.25
 			AudioManager.play_sfx("sfx_kick")
 			tackler.show_bubble("ตัดบอลสวย!", Color(0.5, 1.0, 0.7), 0.9)
+			return
+	AudioManager.play_sfx("sfx_click")
+	if tackler == _user_player:
+		tackler.show_bubble("เข้าสกัด!", Color(0.85, 0.90, 0.98), 0.55)
 
 
 func _process_ai_player(p: HD2DFootballer, dt: float) -> void:
@@ -1136,7 +1188,8 @@ func _update_camera(delta: float) -> void:
 		desired = Vector3(target_x, 12.8, clampf(_ball.global_position.z * 0.35 + 16.5, 14.5, 19.5))
 
 	if _shake_amount > 0.01:
-		desired += Vector3(randf_range(-_shake_amount, _shake_amount), randf_range(-_shake_amount, _shake_amount) * 0.5, 0.0)
+		if SettingsManager.screen_shake_enabled:
+			desired += Vector3(randf_range(-_shake_amount, _shake_amount), randf_range(-_shake_amount, _shake_amount) * 0.5, 0.0)
 		_shake_amount = maxf(0.0, _shake_amount - delta * 1.8)
 	_camera.position = _camera.position.lerp(desired, clampf(delta * 5.0, 0.0, 1.0))
 
@@ -1185,6 +1238,15 @@ func _update_live_hud(delta: float = 0.016) -> void:
 
 	# Update 3D Spatial Aim Arrow & 6-Dot Shot Trajectory Arc!
 	var user_has_ball: bool = is_instance_valid(_user_player) and _ball.owner_player == _user_player
+	if _touch_ui and is_instance_valid(_user_player):
+		var ctx_key: String = "atk" if user_has_ball else "def"
+		if ctx_key != _last_touch_context:
+			_last_touch_context = ctx_key
+			if user_has_ball:
+				_touch_ui.set_match_context_labels("ส่งบอล", "ยิง (ชาร์จ)", "บอลอยู่กับคุณ")
+			else:
+				_touch_ui.set_match_context_labels("แย่งบอล", "เข้าสกัด", "ขอบอล!")
+		_touch_ui.set_primary_cooldown(_user_player.tackle_cooldown / 0.75 if not user_has_ball else 0.0)
 	if _aim_arrow:
 		_aim_arrow.visible = user_has_ball
 		if user_has_ball:
@@ -1275,7 +1337,8 @@ func _show_fulltime_overlay(res: Dictionary, analytics: Dictionary) -> void:
 	_result_overlay = ColorRect.new()
 	_result_overlay.color = Color(0.03, 0.05, 0.09, 0.86)
 	_result_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_hud_layer.add_child(_result_overlay)
+	var target_layer: Node = _modal_layer if is_instance_valid(_modal_layer) else _hud_layer
+	target_layer.add_child(_result_overlay)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_preset(Control.PRESET_FULL_RECT)

@@ -74,8 +74,14 @@ func _ready() -> void:
 	apply_audio_settings()
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_PREDELETE:
+		stop_all()
+
+
 func _exit_tree() -> void:
 	stop_all()
+	_streams.clear()
 
 
 func _ensure_buses() -> void:
@@ -134,8 +140,12 @@ func get_sfx_bus(key: String) -> StringName:
 	return StringName(str(SFX_BUS_MAP.get(key, "UISFX")))
 
 
+func _can_mix_audio() -> bool:
+	return AudioServer.get_driver_name() != "Dummy"
+
+
 func play_bgm(track_key: String) -> void:
-	if _current_bgm == track_key and _bgm_player.playing:
+	if _current_bgm == track_key and (_bgm_player.playing or not _can_mix_audio()):
 		return
 	_current_bgm = track_key
 	if not _streams.has(track_key):
@@ -143,7 +153,8 @@ func play_bgm(track_key: String) -> void:
 	_bgm_player.bus = &"MatchMusic" if track_key == "bgm_match" else &"MenuMusic"
 	_bgm_player.stream = _streams[track_key]
 	_bgm_player.volume_db = 0.0
-	_bgm_player.play()
+	if _can_mix_audio():
+		_bgm_player.play()
 
 
 func stop_bgm() -> void:
@@ -157,14 +168,15 @@ func get_current_bgm() -> String:
 
 
 func play_ambience(key: String) -> void:
-	if _current_amb == key and _amb_player.playing:
+	if _current_amb == key and (_amb_player.playing or not _can_mix_audio()):
 		return
 	_current_amb = key
 	if not _streams.has(key):
 		return
 	_amb_player.stream = _streams[key]
 	_amb_player.volume_db = -4.0
-	_amb_player.play()
+	if _can_mix_audio():
+		_amb_player.play()
 
 
 func stop_ambience() -> void:
@@ -189,7 +201,8 @@ func play_sfx(sfx_key: String, pitch_jitter: float = 0.05) -> void:
 	target.stream = _streams[sfx_key]
 	target.volume_db = 0.0
 	target.pitch_scale = randf_range(1.0 - pitch_jitter, 1.0 + pitch_jitter)
-	target.play()
+	if _can_mix_audio():
+		target.play()
 
 
 func play_channel_preview(channel: String) -> void:
@@ -206,12 +219,13 @@ func play_channel_preview(channel: String) -> void:
 	_preview_player.bus = StringName(str(meta["bus"]))
 	_preview_player.stream = _streams[key]
 	_preview_player.volume_db = 0.0
-	_preview_player.play()
-	if key.begins_with("bgm_") or key.begins_with("amb_"):
-		get_tree().create_timer(1.6, true, false, true).timeout.connect(func() -> void:
-			if is_instance_valid(_preview_player):
-				_preview_player.stop()
-		)
+	if _can_mix_audio():
+		_preview_player.play()
+		if key.begins_with("bgm_") or key.begins_with("amb_"):
+			get_tree().create_timer(1.6, true, false, true).timeout.connect(func() -> void:
+				if is_instance_valid(_preview_player):
+					_preview_player.stop()
+			)
 
 
 func stop_all() -> void:

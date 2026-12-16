@@ -186,7 +186,11 @@ func _build_ui() -> void:
 	_continue_btn.pressed.connect(func() -> void:
 		AudioManager.play_sfx("sfx_click")
 		if SaveManager.load_game():
+			if SaveManager.last_load_recovered_from_backup:
+				GameState.add_news("ระบบกู้คืนเซฟจากไฟล์สำรอง (.bak) อัตโนมัติสำเร็จ!")
 			get_tree().change_scene_to_file("res://scenes/town/town_scene.tscn")
+		else:
+			_continue_btn.text = "โหลดเซฟไม่สำเร็จ (เริ่มใหม่)"
 	)
 	rail.add_child(_continue_btn)
 
@@ -230,7 +234,7 @@ func _build_ui() -> void:
 	rail.add_child(_edition_btn)
 
 	SettingsManager.apply_runtime_performance(get_viewport())
-	rail.add_child(UIFactory.make_label("Demo v1.3 • Optimized HD-2D", UITokens.FONT_CAPTION, UITokens.TEXT_MUTED))
+	rail.add_child(UIFactory.make_label("Demo v1.4 • Sprint M0 (Multi-Touch + Atomic Save)", UITokens.FONT_CAPTION, UITokens.TEXT_MUTED))
 	UIFactory.animate_enter(rail)
 
 

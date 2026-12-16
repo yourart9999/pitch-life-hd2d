@@ -7,14 +7,37 @@ extends RefCounted
 
 
 class PitchBoardControl extends Control:
+	signal token_clicked(slot_idx: int, player_data: Dictionary)
+
 	var formation_id: int = 0
 	var side_size: int = 5
 	var starters: Array[Dictionary] = []
 	var accent_color: Color = UITokens.ROLE_COACH_ACCENT
+	var selected_slot: int = -1
+	var _token_centers: Array[Vector2] = []
 
 	func _init() -> void:
 		custom_minimum_size = Vector2(0, 230)
 		size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+	func _gui_input(event: InputEvent) -> void:
+		var tap_pos := Vector2(-999.0, -999.0)
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			tap_pos = event.position
+		elif event is InputEventScreenTouch and event.pressed:
+			tap_pos = event.position
+		else:
+			return
+		for i in range(_token_centers.size()):
+			if tap_pos.distance_to(_token_centers[i]) <= 28.0:
+				selected_slot = i
+				queue_redraw()
+				var pdata: Dictionary = starters[i] if i < starters.size() else {}
+				token_clicked.emit(i, pdata)
+				accept_event()
+				return
 
 	func _draw() -> void:
 		var r: Rect2 = Rect2(Vector2.ZERO, size)
@@ -48,16 +71,19 @@ class PitchBoardControl extends Control:
 		var norm_pts: Array[Vector2] = TacticsEngine.get_formation_pitch_normalized(formation_id, side_size)
 		var slot_pos: Array[String] = TacticsEngine.get_formation_slot_positions(formation_id, side_size)
 		var font: Font = ThemeDB.fallback_font
+		_token_centers.clear()
 		for i in range(norm_pts.size()):
 			var np: Vector2 = norm_pts[i]
 			var px: float = inner.position.x + np.x * inner.size.x
 			var py: float = inner.position.y + np.y * inner.size.y
 			var center := Vector2(px, py)
+			_token_centers.append(center)
 			var is_gk: bool = i == 0
+			var is_sel: bool = i == selected_slot
 			var fill: Color = UITokens.COL_GOLD if is_gk else accent_color
-			draw_circle(center, 18.0, Color(0.03, 0.05, 0.09, 0.85))
+			draw_circle(center, 21.0 if is_sel else 18.0, UITokens.COL_GOLD if is_sel else Color(0.03, 0.05, 0.09, 0.85))
 			draw_circle(center, 15.0, fill)
-			draw_arc(center, 16.0, 0.0, TAU, 24, Color.WHITE, 2.0)
+			draw_arc(center, 16.0, 0.0, TAU, 24, Color.WHITE, 2.5 if is_sel else 2.0)
 
 			var pos_txt: String = slot_pos[i] if i < slot_pos.size() else "MF"
 			var label_txt: String = pos_txt
@@ -69,7 +95,7 @@ class PitchBoardControl extends Control:
 				draw_string(font, center + Vector2(-24.0, 30.0), label_txt, HORIZONTAL_ALIGNMENT_CENTER, 48.0, 12, Color.WHITE)
 
 
-static func render_home(box: VBoxContainer, _state: Dictionary, on_msg: Callable, on_refresh: Callable) -> void:
+static func render_home(box: VBoxContainer, state: Dictionary, on_msg: Callable, on_refresh: Callable) -> void:
 	var accent: Color = UITokens.ROLE_COACH_ACCENT
 	var club: Dictionary = GameState.get_current_club()
 	var board: Dictionary = GameState.get_npc("npc_board")
@@ -103,16 +129,32 @@ static func render_home(box: VBoxContainer, _state: Dictionary, on_msg: Callable
 	k4.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	kpi_row.add_child(k4)
 
-	# 2. Next Objective Banner
+	# 2. Next Objective Banner (interactive!)
 	var obj: Dictionary = RoleSystem.get_next_objective(GameState)
 	var obj_col: Color = UITokens.COL_DANGER if str(obj.get("urgency", "")) == "danger" else (UITokens.COL_WARNING if str(obj.get("urgency", "")) == "warn" else accent)
 	var obj_card := UIFactory.make_accent_card(obj_col, 12)
 	box.add_child(obj_card)
+	var oh := HBoxContainer.new()
+	oh.add_theme_constant_override("separation", 10)
+	obj_card.add_child(oh)
 	var ov := VBoxContainer.new()
+	ov.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ov.add_theme_constant_override("separation", 4)
-	obj_card.add_child(ov)
+	oh.add_child(ov)
 	ov.add_child(UIFactory.make_label("ภารกิจโค้ชถัดไป", UITokens.FONT_H3, obj_col))
 	ov.add_child(UIFactory.make_body_label(str(obj.get("text", "")), UITokens.FONT_BODY, UITokens.TEXT_PRIMARY))
+	var obj_tab: String = str(obj.get("hub_tab", "coach_tactics"))
+	var obj_zone: String = str(obj.get("target_zone", ""))
+	var go_obj_b := UIFactory.make_button("ไปทำเลย →", obj_col, 48, 14, "play")
+	go_obj_b.custom_minimum_size.x = 148
+	go_obj_b.pressed.connect(func() -> void:
+		AudioManager.play_sfx("sfx_tab")
+		if obj_zone == "zone_stadium" and state.has("_start_match"):
+			(state["_start_match"] as Callable).call()
+		elif state.has("_open_tab"):
+			(state["_open_tab"] as Callable).call(obj_tab)
+	)
+	oh.add_child(go_obj_b)
 
 	# 3. Weekly Dilemma Card (if active)
 	if not GameState.pending_dilemma.is_empty():
@@ -145,12 +187,12 @@ static func render_home(box: VBoxContainer, _state: Dictionary, on_msg: Callable
 		)
 		drill_row.add_child(b)
 
-	# 5. Next Match + Advance Day Card
+	# 5. Next Match + Play Match + Advance Day Card
 	var fix: Dictionary = GameState.get_current_fixture()
 	var m_card := UIFactory.make_accent_card(UITokens.COL_GOLD, 12)
 	box.add_child(m_card)
 	var mh := HBoxContainer.new()
-	mh.add_theme_constant_override("separation", 12)
+	mh.add_theme_constant_override("separation", 10)
 	m_card.add_child(mh)
 	var mv := VBoxContainer.new()
 	mv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -164,8 +206,16 @@ static func render_home(box: VBoxContainer, _state: Dictionary, on_msg: Callable
 	else:
 		mv.add_child(UIFactory.make_body_label("ไม่มีตารางแข่งขันสัปดาห์นี้", UITokens.FONT_SUB, UITokens.TEXT_MUTED))
 
+	if not fix.is_empty() and not GameState.match_played_this_week and state.has("_start_match"):
+		var play_b := UIFactory.make_button("คุมข้างสนามเลย!", UITokens.COL_SUCCESS, 48, 14, "stadium")
+		play_b.custom_minimum_size.x = 165
+		play_b.pressed.connect(func() -> void:
+			(state["_start_match"] as Callable).call()
+		)
+		mh.add_child(play_b)
+
 	var adv_b := UIFactory.make_button("เลื่อนวันถัดไป", accent, 48, 15, "calendar")
-	adv_b.custom_minimum_size.x = 175
+	adv_b.custom_minimum_size.x = 160
 	adv_b.pressed.connect(func() -> void:
 		var r: Dictionary = GameState.do_sleep()
 		var ok: bool = bool(r.get("ok", true))
@@ -176,18 +226,18 @@ static func render_home(box: VBoxContainer, _state: Dictionary, on_msg: Callable
 	mh.add_child(adv_b)
 
 
-static func render_tactics(box: VBoxContainer, _state: Dictionary, on_msg: Callable, on_refresh: Callable) -> void:
+static func render_tactics(box: VBoxContainer, state: Dictionary, on_msg: Callable, on_refresh: Callable) -> void:
 	var accent: Color = UITokens.ROLE_COACH_ACCENT
 	var club: Dictionary = GameState.get_current_club()
 	var is_pc: bool = EditionConfig.is_pc_extended()
 
 	box.add_child(UIFactory.make_section_header(
 		"แท็กติก & จัดทัพ 2D — %s" % str(club.get("name", "-")),
-		"วางแผน Formation, สไตล์จ่ายบอล, จิตใจเกมรุก-รับ, เพรสซิ่ง และเลือกตัวจริงลงสนาม (การดรอปตัวหลักจะลดกำลังใจลูกทีม)",
+		"แตะตัวนักเตะบนกระดาน 2D เพื่อตรวจสถานะ หรือปรับแผน Formation, สไตล์จ่ายบอล, เกมรุก-รับ และเพรสซิ่ง",
 		accent, "tactics"
 	))
 
-	# 1. Visual 2D Pitch Formation Board
+	# 1. Visual 2D Pitch Formation Board (clickable tokens!)
 	var pitch_card := UIFactory.make_accent_card(accent, 12)
 	box.add_child(pitch_card)
 	var pv := VBoxContainer.new()
@@ -205,9 +255,22 @@ static func render_tactics(box: VBoxContainer, _state: Dictionary, on_msg: Calla
 	board_ctrl.side_size = EditionConfig.get_default_match_side_size()
 	board_ctrl.starters = starters
 	board_ctrl.accent_color = accent
+	board_ctrl.selected_slot = int(state.get("selected_pitch_slot", -1))
+	board_ctrl.token_clicked.connect(func(slot_idx: int, pdata: Dictionary) -> void:
+		state["selected_pitch_slot"] = slot_idx
+		AudioManager.play_sfx("sfx_click")
+		if pdata.is_empty():
+			on_msg.call("ตำแหน่งที่ %d ยังว่าง — กดเลือกตัวจริงด้านล่างเพื่อจัดลงตำแหน่งนี้" % (slot_idx + 1), true)
+		else:
+			on_msg.call("ตำแหน่ง %s: %s (OVR %d | กำลังใจ %d%% | สไตล์: %s)" % [
+				str(pdata.get("position", "MF")), str(pdata.get("name", "-")),
+				int(pdata.get("overall", 60)), int(pdata.get("morale", 65)),
+				str(pdata.get("instruction", "balanced"))
+			], true)
+	)
 	pv.add_child(board_ctrl)
 
-	# 2. Four Tactical Selectors (2x2 Grid, all >= 48px)
+	# 2. Four Tactical Selectors (2x2 Grid, all >= 48px, with feedback + save!)
 	var sel_grid := GridContainer.new()
 	sel_grid.columns = 2
 	sel_grid.add_theme_constant_override("h_separation", 10)
@@ -217,8 +280,12 @@ static func render_tactics(box: VBoxContainer, _state: Dictionary, on_msg: Calla
 	var f_btn := UIFactory.make_button("แผนการเล่น: %s" % TacticsEngine.FORMATIONS[f_id], accent, 48, 14, "tactics")
 	f_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	f_btn.pressed.connect(func() -> void:
-		GameState.tactics["formation"] = (f_id + 1) % TacticsEngine.FORMATIONS.size()
+		var nf: int = (f_id + 1) % TacticsEngine.FORMATIONS.size()
+		GameState.tactics["formation"] = nf
+		SaveManager.save_game()
+		EventBus.stats_updated.emit()
 		AudioManager.play_sfx("sfx_tab")
+		on_msg.call("เปลี่ยนแผนการเล่นเป็น %s แล้ว" % TacticsEngine.FORMATIONS[nf], true)
 		on_refresh.call()
 	)
 	sel_grid.add_child(f_btn)
@@ -226,8 +293,12 @@ static func render_tactics(box: VBoxContainer, _state: Dictionary, on_msg: Calla
 	var m_btn := UIFactory.make_button("สไตล์เกม: %s" % TacticsEngine.MENTALITIES[m_id], UITokens.COL_SUCCESS, 48, 14, "speed")
 	m_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	m_btn.pressed.connect(func() -> void:
-		GameState.tactics["mentality"] = (m_id + 1) % TacticsEngine.MENTALITIES.size()
+		var nm: int = (m_id + 1) % TacticsEngine.MENTALITIES.size()
+		GameState.tactics["mentality"] = nm
+		SaveManager.save_game()
+		EventBus.stats_updated.emit()
 		AudioManager.play_sfx("sfx_tab")
+		on_msg.call("ปรับสไตล์เกมเป็น '%s' แล้ว" % TacticsEngine.MENTALITIES[nm], true)
 		on_refresh.call()
 	)
 	sel_grid.add_child(m_btn)
@@ -235,8 +306,12 @@ static func render_tactics(box: VBoxContainer, _state: Dictionary, on_msg: Calla
 	var ps_btn := UIFactory.make_button("สไตล์จ่ายบอล: %s" % TacticsEngine.PASS_STYLES[ps_id], UITokens.COL_INFO, 48, 14, "ball")
 	ps_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ps_btn.pressed.connect(func() -> void:
-		GameState.tactics["pass_style"] = (ps_id + 1) % TacticsEngine.PASS_STYLES.size()
+		var nps: int = (ps_id + 1) % TacticsEngine.PASS_STYLES.size()
+		GameState.tactics["pass_style"] = nps
+		SaveManager.save_game()
+		EventBus.stats_updated.emit()
 		AudioManager.play_sfx("sfx_tab")
+		on_msg.call("ปรับสไตล์จ่ายบอลเป็น '%s' แล้ว" % TacticsEngine.PASS_STYLES[nps], true)
 		on_refresh.call()
 	)
 	sel_grid.add_child(ps_btn)
@@ -244,8 +319,12 @@ static func render_tactics(box: VBoxContainer, _state: Dictionary, on_msg: Calla
 	var pr_btn := UIFactory.make_button("เพรสซิ่ง: %s" % TacticsEngine.PRESS_STYLES[pr_id], UITokens.COL_WARNING, 48, 14, "whistle")
 	pr_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pr_btn.pressed.connect(func() -> void:
-		GameState.tactics["pressing"] = (pr_id + 1) % TacticsEngine.PRESS_STYLES.size()
+		var npr: int = (pr_id + 1) % TacticsEngine.PRESS_STYLES.size()
+		GameState.tactics["pressing"] = npr
+		SaveManager.save_game()
+		EventBus.stats_updated.emit()
 		AudioManager.play_sfx("sfx_tab")
+		on_msg.call("ปรับระดับเพรสซิ่งเป็น '%s' แล้ว" % TacticsEngine.PRESS_STYLES[npr], true)
 		on_refresh.call()
 	)
 	sel_grid.add_child(pr_btn)

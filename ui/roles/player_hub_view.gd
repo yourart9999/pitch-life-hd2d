@@ -6,7 +6,7 @@ extends RefCounted
 ## - player_life: Bills + Pay All, 4 Housing Upgrades, Side Job, Interactive All-Cast Relationships (Talk & Gift)
 
 
-static func render_home(box: VBoxContainer, _state: Dictionary, on_msg: Callable, on_refresh: Callable) -> void:
+static func render_home(box: VBoxContainer, state: Dictionary, on_msg: Callable, on_refresh: Callable) -> void:
 	var accent: Color = UITokens.ROLE_PLAYER_ACCENT
 	var club: Dictionary = GameState.get_current_club()
 	var city: Dictionary = GameState.get_current_city()
@@ -77,16 +77,32 @@ static func render_home(box: VBoxContainer, _state: Dictionary, on_msg: Callable
 	k4.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	kpi_row.add_child(k4)
 
-	# 3. Next Objective Banner
+	# 3. Next Objective Banner (interactive!)
 	var obj: Dictionary = RoleSystem.get_next_objective(GameState)
 	var obj_col: Color = UITokens.COL_DANGER if str(obj.get("urgency", "")) == "danger" else (UITokens.COL_WARNING if str(obj.get("urgency", "")) == "warn" else accent)
 	var obj_card := UIFactory.make_accent_card(obj_col, 12)
 	box.add_child(obj_card)
+	var oh := HBoxContainer.new()
+	oh.add_theme_constant_override("separation", 10)
+	obj_card.add_child(oh)
 	var ov := VBoxContainer.new()
+	ov.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ov.add_theme_constant_override("separation", 4)
-	obj_card.add_child(ov)
+	oh.add_child(ov)
 	ov.add_child(UIFactory.make_label("เป้าหมายถัดไป (นักเตะ)", UITokens.FONT_H3, obj_col))
 	ov.add_child(UIFactory.make_body_label(str(obj.get("text", "")), UITokens.FONT_BODY, UITokens.TEXT_PRIMARY))
+	var obj_tab: String = str(obj.get("hub_tab", "player_career"))
+	var obj_zone: String = str(obj.get("target_zone", ""))
+	var go_obj_b := UIFactory.make_button("ไปทำเลย →", obj_col, 48, 14, "play")
+	go_obj_b.custom_minimum_size.x = 148
+	go_obj_b.pressed.connect(func() -> void:
+		AudioManager.play_sfx("sfx_tab")
+		if obj_zone == "zone_stadium" and state.has("_start_match"):
+			(state["_start_match"] as Callable).call()
+		elif state.has("_open_tab"):
+			(state["_open_tab"] as Callable).call(obj_tab)
+	)
+	oh.add_child(go_obj_b)
 
 	# 4. Weekly Dilemma (if active)
 	if not GameState.pending_dilemma.is_empty():
@@ -131,8 +147,8 @@ static func render_home(box: VBoxContainer, _state: Dictionary, on_msg: Callable
 	)
 	btn_row.add_child(sleep_b)
 
-	# 6. Next Match Preview Card
-	_append_next_match_card(box, accent)
+	# 6. Next Match Preview Card (with Play Match CTA!)
+	_append_next_match_card(box, accent, state)
 
 
 static func render_career(box: VBoxContainer, _state: Dictionary, on_msg: Callable, on_refresh: Callable) -> void:
@@ -450,12 +466,12 @@ static func _append_dilemma_card(box: VBoxContainer, accent: Color, on_msg: Call
 		dv.add_child(ob)
 
 
-static func _append_next_match_card(box: VBoxContainer, accent: Color) -> void:
+static func _append_next_match_card(box: VBoxContainer, accent: Color, state: Dictionary = {}) -> void:
 	var fix: Dictionary = GameState.get_current_fixture()
 	var card := UIFactory.make_card(UITokens.BG_SURFACE, UITokens.BORDER_SUBTLE, 12)
 	box.add_child(card)
 	var v := VBoxContainer.new()
-	v.add_theme_constant_override("separation", 6)
+	v.add_theme_constant_override("separation", 8)
 	card.add_child(v)
 	v.add_child(UIFactory.make_label("โปรแกรมแข่งขันสัปดาห์ที่ %d" % GameState.week, UITokens.FONT_H3, UITokens.COL_GOLD))
 	if fix.is_empty():
@@ -473,6 +489,12 @@ static func _append_next_match_card(box: VBoxContainer, accent: Color) -> void:
 	]
 	row.add_child(UIFactory.make_body_label(match_txt, UITokens.FONT_BODY, UITokens.TEXT_PRIMARY))
 	row.add_child(UIFactory.make_club_crest(ac.get("primary_color", UITokens.COL_INFO), ac.get("secondary_color", Color.WHITE), 32))
+	if not GameState.match_played_this_week and state.has("_start_match"):
+		var play_b := UIFactory.make_button("ไปสนามลงแข่งเลย!", UITokens.COL_SUCCESS, 48, 15, "stadium")
+		play_b.pressed.connect(func() -> void:
+			(state["_start_match"] as Callable).call()
+		)
+		v.add_child(play_b)
 
 
 static func _gift_name(gift_id: String) -> String:

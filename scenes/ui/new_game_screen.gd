@@ -174,15 +174,29 @@ func _build_step1(parent: Control) -> void:
 		card.mouse_filter = Control.MOUSE_FILTER_STOP
 		card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		var r_key: String = rid
-		card.gui_input.connect(func(ev: InputEvent) -> void:
-			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT:
-				AudioManager.play_sfx("sfx_click")
-				_select_role(r_key, true)
-		)
+		var tap_down_pos: Array[Vector2] = [Vector2(-1.0, -1.0)]
+		var handle_card_tap := func(ev: InputEvent) -> void:
+			if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
+				if ev.pressed:
+					tap_down_pos[0] = ev.position
+				elif tap_down_pos[0].x >= 0.0 and ev.position.distance_to(tap_down_pos[0]) < 14.0:
+					tap_down_pos[0] = Vector2(-1.0, -1.0)
+					AudioManager.play_sfx("sfx_click")
+					_select_role(r_key, true)
+			elif ev is InputEventScreenTouch:
+				var st: InputEventScreenTouch = ev as InputEventScreenTouch
+				if st.pressed:
+					tap_down_pos[0] = st.position
+				elif tap_down_pos[0].x >= 0.0 and st.position.distance_to(tap_down_pos[0]) < 18.0:
+					tap_down_pos[0] = Vector2(-1.0, -1.0)
+					AudioManager.play_sfx("sfx_click")
+					_select_role(r_key, true)
+		card.gui_input.connect(handle_card_tap)
 		cards_row.add_child(card)
 		_role_cards[rid] = card
 
 		var card_v := VBoxContainer.new()
+		card_v.mouse_filter = Control.MOUSE_FILTER_PASS
 		card_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		card_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		card_v.add_theme_constant_override("separation", 10)
@@ -190,10 +204,12 @@ func _build_step1(parent: Control) -> void:
 
 		# Hero Header: Portrait + Role Badge & Title
 		var hero_h := HBoxContainer.new()
+		hero_h.mouse_filter = Control.MOUSE_FILTER_PASS
 		hero_h.add_theme_constant_override("separation", 10)
 		card_v.add_child(hero_h)
 
 		var portrait_frame := PanelContainer.new()
+		portrait_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		portrait_frame.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		portrait_frame.add_theme_stylebox_override("panel", UIFactory.make_panel_style(theme["accent_dark"] as Color, accent, 10, 6, false, 2))
 		hero_h.add_child(portrait_frame)
@@ -202,31 +218,37 @@ func _build_step1(parent: Control) -> void:
 		portrait_frame.add_child(portrait)
 
 		var hero_txt_v := VBoxContainer.new()
+		hero_txt_v.mouse_filter = Control.MOUSE_FILTER_PASS
 		hero_txt_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hero_txt_v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		hero_txt_v.add_theme_constant_override("separation", 4)
 		hero_h.add_child(hero_txt_v)
 
 		var pill := UIFactory.make_pill_badge(str(theme["badge"]), accent, str(theme["icon_key"]))
+		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		pill.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		hero_txt_v.add_child(pill)
 
 		var role_title := UIFactory.make_label(str(theme["title"]), 18, UITokens.TEXT_PRIMARY, HORIZONTAL_ALIGNMENT_LEFT, false)
+		role_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		role_title.clip_text = true
 		role_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		hero_txt_v.add_child(role_title)
 
 		var role_sub := UIFactory.make_body_label(str(theme["subtitle"]), 13, accent.lightened(0.28))
+		role_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		hero_txt_v.add_child(role_sub)
 
-		# Scrollable concise role duties & mode links (never overflows footer)
+		# Scrollable concise role duties & mode links (short tap selects card, drag scrolls!)
 		var info_scroll := ScrollContainer.new()
 		info_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		info_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		info_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		info_scroll.gui_input.connect(handle_card_tap)
 		card_v.add_child(info_scroll)
 
 		var info_v := VBoxContainer.new()
+		info_v.mouse_filter = Control.MOUSE_FILTER_PASS
 		info_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		info_v.add_theme_constant_override("separation", 6)
 		info_scroll.add_child(info_v)

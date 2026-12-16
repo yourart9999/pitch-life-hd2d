@@ -6,7 +6,7 @@ extends RefCounted
 ## - board_club: Head Coach Oversight + Replace Coach, Interactive Contract Negotiation (syncs weekly_wage_bill + saves) + Sell Player
 
 
-static func render_home(box: VBoxContainer, _state: Dictionary, on_msg: Callable, on_refresh: Callable) -> void:
+static func render_home(box: VBoxContainer, state: Dictionary, on_msg: Callable, on_refresh: Callable) -> void:
 	var accent: Color = UITokens.ROLE_BOARD_ACCENT
 	var club: Dictionary = GameState.get_current_club()
 	var rank: int = LeagueSimulator.get_club_rank(GameState.clubs, GameState.current_club_id, int(club.get("division", 6)))
@@ -42,22 +42,38 @@ static func render_home(box: VBoxContainer, _state: Dictionary, on_msg: Callable
 	k4.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	kpi_row.add_child(k4)
 
-	# 2. Next Objective Banner
+	# 2. Next Objective Banner (interactive!)
 	var obj: Dictionary = RoleSystem.get_next_objective(GameState)
 	var obj_col: Color = UITokens.COL_DANGER if str(obj.get("urgency", "")) == "danger" else (UITokens.COL_WARNING if str(obj.get("urgency", "")) == "warn" else accent)
 	var obj_card := UIFactory.make_accent_card(obj_col, 12)
 	box.add_child(obj_card)
+	var oh := HBoxContainer.new()
+	oh.add_theme_constant_override("separation", 10)
+	obj_card.add_child(oh)
 	var ov := VBoxContainer.new()
+	ov.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ov.add_theme_constant_override("separation", 4)
-	obj_card.add_child(ov)
+	oh.add_child(ov)
 	ov.add_child(UIFactory.make_label("วาระสำคัญสำหรับบอร์ดบริหาร", UITokens.FONT_H3, obj_col))
 	ov.add_child(UIFactory.make_body_label(str(obj.get("text", "")), UITokens.FONT_BODY, UITokens.TEXT_PRIMARY))
+	var obj_tab: String = str(obj.get("hub_tab", "board_finance"))
+	var obj_zone: String = str(obj.get("target_zone", ""))
+	var go_obj_b := UIFactory.make_button("ไปทำเลย →", obj_col, 48, 14, "play")
+	go_obj_b.custom_minimum_size.x = 148
+	go_obj_b.pressed.connect(func() -> void:
+		AudioManager.play_sfx("sfx_tab")
+		if obj_zone == "zone_stadium" and state.has("_start_match"):
+			(state["_start_match"] as Callable).call()
+		elif state.has("_open_tab"):
+			(state["_open_tab"] as Callable).call(obj_tab)
+	)
+	oh.add_child(go_obj_b)
 
 	# 3. Weekly Dilemma Card (if active)
 	if not GameState.pending_dilemma.is_empty():
 		_append_dilemma_card(box, accent, on_msg, on_refresh)
 
-	# 4. Executive Quick Actions (Sponsor Pitch, Team Bonus, Advance Day)
+	# 4. Executive Quick Actions (Sponsor Pitch, Team Bonus, VIP Match, Advance Day)
 	var act_card := UIFactory.make_card(UITokens.BG_CARD, UITokens.BORDER_SUBTLE, 12)
 	box.add_child(act_card)
 	var av := VBoxContainer.new()
@@ -97,6 +113,13 @@ static func render_home(box: VBoxContainer, _state: Dictionary, on_msg: Callable
 		on_refresh.call()
 	)
 	row.add_child(adv_b)
+
+	if not GameState.match_played_this_week and not GameState.get_current_fixture().is_empty() and state.has("_start_match"):
+		var vip_b := UIFactory.make_button("เข้าห้อง VIP ชมเกมการแข่งขันสัปดาห์นี้!", UITokens.COL_SUCCESS, 48, 15, "stadium")
+		vip_b.pressed.connect(func() -> void:
+			(state["_start_match"] as Callable).call()
+		)
+		av.add_child(vip_b)
 
 
 static func render_finance(box: VBoxContainer, _state: Dictionary, on_msg: Callable, on_refresh: Callable) -> void:

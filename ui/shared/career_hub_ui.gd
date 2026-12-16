@@ -21,6 +21,7 @@ var _kpi_pill_lbl: Label
 var _club_meta_lbl: Label
 var _feedback_panel: PanelContainer
 var _feedback_lbl: Label
+var _scroll: ScrollContainer
 var _content_box: VBoxContainer
 
 
@@ -28,6 +29,8 @@ func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_view_state["view_div"] = int(GameState.get_current_club().get("division", 6))
+	_view_state["_open_tab"] = Callable(self, "open_tab")
+	_view_state["_start_match"] = Callable(self, "_launch_match_from_hub")
 	_build_shell()
 	_rebuild_role_chrome()
 	open_tab(RoleSystem.get_default_hub_tab(GameState.role))
@@ -103,15 +106,15 @@ func _build_shell() -> void:
 	_feedback_panel.add_child(_feedback_lbl)
 
 	# 4. Scrollable Main Bento Content Area
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	root_v.add_child(scroll)
+	_scroll = ScrollContainer.new()
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	root_v.add_child(_scroll)
 
 	_content_box = VBoxContainer.new()
 	_content_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_content_box.add_theme_constant_override("separation", 12)
-	scroll.add_child(_content_box)
+	_scroll.add_child(_content_box)
 
 
 func _rebuild_role_chrome() -> void:
@@ -224,6 +227,8 @@ func open_tab(page_id: String = "") -> void:
 	if _built_role != GameState.role:
 		_rebuild_role_chrome()
 	var resolved: String = RoleSystem.resolve_tab_id(GameState.role, page_id)
+	var same_tab: bool = (resolved == _active_tab)
+	var saved_scroll: int = _scroll.scroll_vertical if (same_tab and is_instance_valid(_scroll)) else 0
 	_active_tab = resolved
 	_refresh_header_kpis()
 	_update_nav_highlight()
@@ -238,6 +243,25 @@ func open_tab(page_id: String = "") -> void:
 			if is_inside_tree():
 				get_tree().change_scene_to_file("res://scenes/ui/title_screen.tscn")
 	)
+	if is_instance_valid(_scroll):
+		call_deferred("_restore_scroll", saved_scroll)
+
+
+func _restore_scroll(target_y: int) -> void:
+	if is_instance_valid(_scroll):
+		_scroll.scroll_vertical = maxi(0, target_y)
+
+
+func get_scroll_container() -> ScrollContainer:
+	return _scroll
+
+
+func _launch_match_from_hub() -> void:
+	AudioManager.play_sfx("sfx_whistle")
+	GameState.day_in_week = 4
+	SaveManager.save_game()
+	if is_inside_tree():
+		get_tree().change_scene_to_file("res://scenes/match/match_scene.tscn")
 
 
 func _close_hub() -> void:

@@ -23,6 +23,11 @@ const COL_TEXT := UITokens.TEXT_PRIMARY
 const COL_MUTED := UITokens.TEXT_MUTED
 
 const DESIGN_BASE_VIEWPORT := Vector2(1280.0, 720.0)
+static var text_scale: float = 1.0
+
+
+static func scaled_font(base_px: int) -> int:
+	return clampi(int(round(float(base_px) * text_scale)), 11, 36)
 
 
 static func get_role_accent(role: String) -> Color:
@@ -123,7 +128,7 @@ static func make_button(
 	btn.clip_text = true
 	btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	btn.add_theme_font_size_override("font_size", font_size)
+	btn.add_theme_font_size_override("font_size", scaled_font(font_size))
 	btn.add_theme_color_override("font_color", UITokens.TEXT_PRIMARY)
 	btn.add_theme_color_override("font_hover_color", Color.WHITE)
 	btn.add_theme_color_override("font_pressed_color", Color(0.96, 0.98, 1.0, 1.0))
@@ -165,7 +170,7 @@ static func make_label(
 ) -> Label:
 	var lb := Label.new()
 	lb.text = text
-	lb.add_theme_font_size_override("font_size", font_size)
+	lb.add_theme_font_size_override("font_size", scaled_font(font_size))
 	lb.add_theme_color_override("font_color", col)
 	lb.horizontal_alignment = align
 	if wrap:
