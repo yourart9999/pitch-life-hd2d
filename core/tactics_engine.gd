@@ -135,10 +135,18 @@ static func compute_tactical_bonus(tactics: Dictionary, squad: Array[Dictionary]
 	}
 
 
-static func get_formation_anchors(formation_id: int, side_size: int = 5) -> Array[Vector2]:
-	## Canonical Team-0 pitch coordinates (x, z) inside PITCH_HALF_X=15.2, PITCH_HALF_Z=8.4.
-	## Index 0 is ALWAYS GK at Vector2(-13.8, 0.0).
-	var f_id: int = clampi(formation_id, 0, FORMATIONS.size() - 1)
+static func get_formation_anchors(formation_id: int, side_size: int = 11) -> Array[Vector2]:
+	## Canonical Team-0 pitch coordinates (x, z).
+	## For 11v11 uses official 105m x 68m MatchConfig coordinates; keeps 5v5/7v7 fallback.
+	var f_id: int = clampi(formation_id, 0, MatchConfig.FORMATION_NAMES_11.size() - 1)
+	if side_size >= 11:
+		var slots: Array[Dictionary] = MatchConfig.get_11v11_slots(f_id, false)
+		var out11: Array[Vector2] = []
+		for s: Dictionary in slots:
+			var p: Vector3 = s["pos"]
+			out11.append(Vector2(p.x, p.z))
+		return out11
+	f_id = clampi(formation_id, 0, FORMATIONS.size() - 1)
 	if side_size >= 7:
 		match f_id:
 			1: # 1-2-1 Diamond -> 2-1-2-1
@@ -201,7 +209,13 @@ static func get_formation_anchors(formation_id: int, side_size: int = 5) -> Arra
 			]
 
 
-static func get_formation_slot_positions(formation_id: int, side_size: int = 5) -> Array[String]:
+static func get_formation_slot_positions(formation_id: int, side_size: int = 11) -> Array[String]:
+	if side_size >= 11:
+		var slots: Array[Dictionary] = MatchConfig.get_11v11_slots(formation_id, false)
+		var out_roles: Array[String] = []
+		for s: Dictionary in slots:
+			out_roles.append(str(s["role"]))
+		return out_roles
 	var f_id: int = clampi(formation_id, 0, FORMATIONS.size() - 1)
 	if side_size >= 7:
 		match f_id:
@@ -222,13 +236,15 @@ static func get_formation_slot_positions(formation_id: int, side_size: int = 5) 
 			return ["GK", "DF", "DF", "MF", "FW"]
 
 
-static func get_formation_pitch_normalized(formation_id: int, side_size: int = 5) -> Array[Vector2]:
+static func get_formation_pitch_normalized(formation_id: int, side_size: int = 11) -> Array[Vector2]:
 	## Normalizes pitch anchors to [0.0..1.0] for 2D Visual Formation Pitch Board UI.
 	var anchors: Array[Vector2] = get_formation_anchors(formation_id, side_size)
+	var half_x: float = MatchConfig.PITCH_HALF_X if side_size >= 11 else 15.2
+	var half_z: float = MatchConfig.PITCH_HALF_Z if side_size >= 11 else 8.4
 	var norm: Array[Vector2] = []
 	for a: Vector2 in anchors:
-		var nx: float = clampf((a.x + 15.2) / 30.4, 0.05, 0.95)
-		var ny: float = clampf((a.y + 8.4) / 16.8, 0.08, 0.92)
+		var nx: float = clampf((a.x + half_x) / (half_x * 2.0), 0.05, 0.95)
+		var ny: float = clampf((a.y + half_z) / (half_z * 2.0), 0.08, 0.92)
 		norm.append(Vector2(nx, ny))
 	return norm
 

@@ -8,7 +8,7 @@ var _hub: CareerHubUI
 
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_hub = CareerHubUI.new()
 	_hub.closed.connect(_on_hub_closed)
 	add_child(_hub)

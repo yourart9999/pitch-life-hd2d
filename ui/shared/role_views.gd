@@ -130,7 +130,7 @@ static func _build_league_view(box: VBoxContainer, state: Dictionary, on_refresh
 
 		var rh := HBoxContainer.new()
 		rh.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		rh.set_anchors_preset(Control.PRESET_FULL_RECT)
+		rh.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		rh.offset_left = 10
 		rh.offset_right = -10
 		rh.add_theme_constant_override("separation", 10)

@@ -45,11 +45,11 @@ func _ready() -> void:
 func _build_ui() -> void:
 	var bg := ColorRect.new()
 	bg.color = UITokens.BG_OBSIDIAN
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	UIFactory.apply_safe_area_margin(margin, 14)
 	add_child(margin)
 
@@ -152,7 +152,7 @@ func _build_ui() -> void:
 func _build_step1(parent: Control) -> void:
 	_step1_box = VBoxContainer.new()
 	_step1_box.name = "Step1RoleBox"
-	_step1_box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_step1_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_step1_box.add_theme_constant_override("separation", 10)
 	parent.add_child(_step1_box)
 
@@ -293,7 +293,7 @@ func _build_step1(parent: Control) -> void:
 func _build_step2(parent: Control) -> void:
 	_step2_box = VBoxContainer.new()
 	_step2_box.name = "Step2ClubBox"
-	_step2_box.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_step2_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_step2_box.add_theme_constant_override("separation", 8)
 	parent.add_child(_step2_box)
 
@@ -498,7 +498,7 @@ func _rebuild_club_list() -> void:
 		)
 
 		var row_margin := MarginContainer.new()
-		row_margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+		row_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		row_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row_margin.add_theme_constant_override("margin_left", 10)
 		row_margin.add_theme_constant_override("margin_right", 10)

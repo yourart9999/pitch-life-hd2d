@@ -28,7 +28,7 @@ func _ready() -> void:
 	_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_lbl.offset_left = 6
 	_lbl.offset_right = -6
 	_lbl.add_theme_font_size_override("font_size", UIFactory.scaled_font(14))

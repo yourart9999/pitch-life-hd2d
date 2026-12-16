@@ -560,13 +560,13 @@ func _build_hud() -> void:
 	add_child(_modal_layer)
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	UIFactory.apply_safe_area_margin(margin, 10)
 	_hud_layer.add_child(margin)
 
 	var root_c := Control.new()
-	root_c.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root_c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root_c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	margin.add_child(root_c)
 
@@ -1131,11 +1131,11 @@ func _make_modal_card(title: String, min_w: int = 580, icon_key: String = "") ->
 	var accent: Color = UIFactory.get_role_accent(GameState.role)
 	var root := ColorRect.new()
 	root.color = Color(0.02, 0.03, 0.07, 0.80)
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_STOP
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	UIFactory.apply_safe_area_margin(margin, 16)
 	root.add_child(margin)
 
@@ -1577,14 +1577,13 @@ func _open_stadium_modal() -> void:
 			var sel: String = SocialEngine.compute_coach_selection(coach, GameState.fitness, GameState.morale) if not coach.is_empty() else "STARTER"
 			role_note = "สถานะจากโค้ช: %s" % ("ได้ลงตัวจริง!" if sel == "STARTER" else "โดนจับนั่งสำรอง (ลงนาที 60')!")
 
-	body.add_child(UIFactory.make_body_label("%s (พลัง %d)  VS  %s (พลัง %d)\n%s\nรูปแบบ: สนาม HD-2D %dv%d (%s)" % [
+	body.add_child(UIFactory.make_body_label("%s (พลัง %d)  VS  %s (พลัง %d)\n%s\nรูปแบบ: สนามจริง 11v11 (105×68 ม.) • EA FC Player-Lock • %s" % [
 		home["name"], int(home["strength"]), away["name"], int(away["strength"]),
 		role_note,
-		EditionConfig.get_default_match_side_size(), EditionConfig.get_default_match_side_size(),
 		"แมตช์กลางคืนไฟสปอตไลต์" if (GameState.week % 2 == 0 or int(home["division"]) <= 2) else "แมตช์กลางวัน"
 	], 15, UITokens.TEXT_PRIMARY))
 
-	var play_b := UIFactory.make_button("เข้าสู่สนาม HD-2D 2.5D ทันที", prof["accent"], 56, 18, "whistle")
+	var play_b := UIFactory.make_button("ลงสนาม 11v11 HD-2D ทันที", prof["accent"], 56, 18, "whistle")
 	play_b.pressed.connect(func() -> void:
 		AudioManager.play_sfx("sfx_whistle")
 		if _touch_ui:

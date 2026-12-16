@@ -200,11 +200,11 @@ func apply_runtime_performance(vp: Viewport = null) -> void:
 func get_graphics_name() -> String:
 	match graphics_quality:
 		GraphicsQuality.LOW:
-			return "ต่ำ (65% ลื่นสุด)"
+			return "ต่ำ (65%)"
 		GraphicsQuality.MEDIUM:
-			return "กลาง (80% แนะนำมือถือ)"
+			return "กลาง (80%)"
 		_:
-			return "สูง (100% + Glow)"
+			return "สูง (100%)"
 
 
 func use_blob_shadows() -> bool:

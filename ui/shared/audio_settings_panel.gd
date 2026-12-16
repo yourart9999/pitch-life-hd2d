@@ -37,7 +37,7 @@ func _ready() -> void:
 		custom_minimum_size = Vector2(0, 0)
 		var v := _build_content()
 		add_child(v)
-		v.set_anchors_preset(Control.PRESET_FULL_RECT)
+		v.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		# Embedded: let parent containers size us by content height.
 		v.resized.connect(func() -> void: custom_minimum_size.y = v.get_combined_minimum_size().y)
 		custom_minimum_size.y = v.get_combined_minimum_size().y
@@ -54,26 +54,33 @@ func _exit_tree() -> void:
 
 
 func _build_modal_shell() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	if _pause_tree:
 		_was_paused = get_tree().paused
 		get_tree().paused = true
 
 	var dim := ColorRect.new()
-	dim.color = Color(0.01, 0.02, 0.05, 0.82)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.name = "ModalDim"
+	dim.color = Color(0.01, 0.02, 0.05, 0.84)
 	add_child(dim)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	UIFactory.apply_safe_area_margin(margin, 16)
+	margin.name = "ModalMargin"
 	add_child(margin)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	UIFactory.apply_safe_area_margin(margin, 16)
 
 	var card := UIFactory.make_card(UITokens.BG_SURFACE, UITokens.BORDER_STRONG, 14, UITokens.RADIUS_LG)
+	card.name = "AudioModalCard"
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	margin.add_child(card)
 
 	var root_v := VBoxContainer.new()
+	root_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_v.add_theme_constant_override("separation", 10)
 	card.add_child(root_v)
 
@@ -81,7 +88,7 @@ func _build_modal_shell() -> void:
 	hdr.add_theme_constant_override("separation", 10)
 	root_v.add_child(hdr)
 	hdr.add_child(UIFactory.make_icon_rect("audio", 28))
-	var t := UIFactory.make_label("ตั้งค่าเสียง", UITokens.FONT_H1, UITokens.COL_GOLD)
+	var t := UIFactory.make_label("ตั้งค่าเสียง (7 หมวดแยกอิสระ)", UITokens.FONT_H1, UITokens.COL_GOLD)
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(t)
 	var close_b := UIFactory.make_button("ปิด", UITokens.COL_DANGER, 48, 16, "back")
@@ -90,6 +97,8 @@ func _build_modal_shell() -> void:
 	hdr.add_child(close_b)
 
 	var scroll := ScrollContainer.new()
+	scroll.name = "AudioScroll"
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	root_v.add_child(scroll)

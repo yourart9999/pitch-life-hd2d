@@ -26,7 +26,7 @@ var _content_box: VBoxContainer
 
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	_view_state["view_div"] = int(GameState.get_current_club().get("division", 6))
 	_view_state["_open_tab"] = Callable(self, "open_tab")
@@ -68,22 +68,29 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _build_shell() -> void:
 	var dim := ColorRect.new()
-	dim.color = Color(0.015, 0.025, 0.055, 0.86)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.name = "HubDim"
+	dim.color = Color(0.015, 0.025, 0.055, 0.88)
 	add_child(dim)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	UIFactory.apply_safe_area_margin(margin, 12)
+	margin.name = "HubMargin"
 	add_child(margin)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	UIFactory.apply_safe_area_margin(margin, 12)
 
 	_frame_card = PanelContainer.new()
+	_frame_card.name = "HubFrameCard"
+	_frame_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_frame_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_frame_card.add_theme_stylebox_override("panel", UIFactory.make_panel_style(
 		UITokens.BG_OBSIDIAN, UIFactory.get_role_accent(GameState.role), UITokens.RADIUS_LG, 12, true, 2
 	))
 	margin.add_child(_frame_card)
 
 	var root_v := VBoxContainer.new()
+	root_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root_v.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	root_v.add_theme_constant_override("separation", 10)
 	_frame_card.add_child(root_v)
 
@@ -107,6 +114,8 @@ func _build_shell() -> void:
 
 	# 4. Scrollable Main Bento Content Area
 	_scroll = ScrollContainer.new()
+	_scroll.name = "HubScroll"
+	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	root_v.add_child(_scroll)

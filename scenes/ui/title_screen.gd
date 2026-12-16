@@ -150,7 +150,7 @@ func _build_ui() -> void:
 	cl.add_child(shade)
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	UIFactory.apply_safe_area_margin(margin, 28)
 	cl.add_child(margin)
 
@@ -234,7 +234,7 @@ func _build_ui() -> void:
 	rail.add_child(_edition_btn)
 
 	SettingsManager.apply_runtime_performance(get_viewport())
-	rail.add_child(UIFactory.make_label("Demo v1.4 • Sprint M0 (Multi-Touch + Atomic Save)", UITokens.FONT_CAPTION, UITokens.TEXT_MUTED))
+	rail.add_child(UIFactory.make_label("Demo v1.5 • 11v11 EA FC Pitch Engine (105×68m)", UITokens.FONT_CAPTION, UITokens.TEXT_MUTED))
 	UIFactory.animate_enter(rail)
 
 

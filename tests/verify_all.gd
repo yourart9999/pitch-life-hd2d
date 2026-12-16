@@ -34,6 +34,8 @@ func _run_all() -> void:
 	await _test_title_audio_button()
 	_test_performance_optimizations()
 	await _test_m0_sprint_foundation()
+	await _test_modal_non_collapse_layout()
+	await _test_11v11_pitch_ai_and_rules()
 	await _test_all_scenes_and_dual_platform_uis()
 
 	# Clean audio & caches so exit has 0 leaked instances / 0 resources still in use
@@ -580,4 +582,226 @@ func _test_m0_sprint_foundation() -> void:
 	_check(sc_node.scroll_vertical >= 100, "M0 CareerHubUI preserves scroll_vertical on same-tab refresh (%d)" % sc_node.scroll_vertical)
 	hub.queue_free()
 	await get_tree().process_frame
+
+
+func _test_modal_non_collapse_layout() -> void:
+	## Regression test for Android collapsed modal/hub bug:
+	## Verifies AudioSettingsPanel & PhoneHubModal mounted on CanvasLayer expand cleanly
+	## at both 1280x720 and 1600x720 with ScrollContainer height >= 300px!
+	var orig_size: Vector2i = get_tree().root.size
+	for vp_size: Vector2i in [Vector2i(1280, 720), Vector2i(1600, 720)]:
+		get_tree().root.size = vp_size
+		var cl := CanvasLayer.new()
+		cl.layer = 40
+		add_child(cl)
+
+		var ap: AudioSettingsPanel = AudioSettingsPanel.open_modal(cl, false)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var acard: Control = ap.find_child("AudioModalCard", true, false) as Control
+		var ascroll: Control = ap.find_child("AudioScroll", true, false) as Control
+		_check(acard != null and acard.size.y >= 420.0, "AudioModalCard expands properly at %dx%d (h=%.1f)" % [vp_size.x, vp_size.y, acard.size.y if acard else -1.0])
+		_check(ascroll != null and ascroll.size.y >= 300.0, "AudioScroll has real scrollable height at %dx%d (h=%.1f)" % [vp_size.x, vp_size.y, ascroll.size.y if ascroll else -1.0])
+		ap.close()
+		await get_tree().process_frame
+
+		GameState.start_new_career("player", "club_d6_01", "ทดสอบเลย์เอาต์")
+		var hub := PhoneHubModal.new()
+		cl.add_child(hub)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var hcard: Control = hub.find_child("HubFrameCard", true, false) as Control
+		var hscroll: Control = hub.find_child("HubScroll", true, false) as Control
+		_check(hcard != null and hcard.size.y >= 420.0, "CareerHub HubFrameCard expands properly at %dx%d (h=%.1f)" % [vp_size.x, vp_size.y, hcard.size.y if hcard else -1.0])
+		_check(hscroll != null and hscroll.size.y >= 300.0, "CareerHub HubScroll has real scrollable height at %dx%d (h=%.1f)" % [vp_size.x, vp_size.y, hscroll.size.y if hscroll else -1.0])
+		hub.queue_free()
+		cl.queue_free()
+		await get_tree().process_frame
+	get_tree().root.size = orig_size
+	_check(SettingsManager.get_graphics_name().length() <= 14, "Graphics quality label stays compact (no button clipping)")
+
+
+func _test_11v11_pitch_ai_and_rules() -> void:
+	# 1. Official 105m x 68m FIFA/EA FC Pitch Geometry & 5x 11v11 Formations
+	_check(is_equal_approx(MatchConfig.PITCH_LENGTH, 105.0) and is_equal_approx(MatchConfig.PITCH_WIDTH, 68.0), "11v11 Pitch is official 105m x 68m FIFA/EA FC size")
+	_check(EditionConfig.get_default_match_side_size() == 11, "Default match side size is 11v11")
+	for fid in range(MatchConfig.FORMATION_NAMES_11.size()):
+		var slots: Array[Dictionary] = MatchConfig.get_11v11_slots(fid, false)
+		_check(slots.size() == 11 and str(slots[0]["role"]) == "GK", "Formation %d provides 11 authentic slots with GK at index 0" % fid)
+
+	# 2. Magnus Curve Spin + Swept High-Speed Goal (No Tunneling) + Weather Friction
+	var b_curve := HD2DBall.new()
+	add_child(b_curve)
+	b_curve.reset_center(Vector3(0.0, 0.24, 0.0))
+	b_curve.kick(Vector3(1.0, 0.0, 0.0), 22.0, 4.5, null, 0, Vector3(0.0, 6.0, 0.0), false)
+	for _i in range(36):
+		b_curve.step_physics(MatchConfig.FIXED_DT)
+	_check(absf(b_curve.global_position.z) >= 0.45, "Magnus spin visibly curves ball laterally (z=%.2fm)" % b_curve.global_position.z)
+
+	# Swept 34 m/s rocket shot into +X goal (no tunneling!)
+	b_curve.reset_center(Vector3(MatchConfig.PITCH_HALF_X - 1.2, 0.9, 0.0))
+	b_curve.kick(Vector3(1.0, 0.0, 0.0), 34.0, 0.5, null, 0)
+	var scored_fast: int = 0
+	for _j in range(10):
+		var gr: int = b_curve.step_physics(MatchConfig.FIXED_DT)
+		if gr != 0:
+			scored_fast = gr
+			break
+	_check(scored_fast == 1, "Swept 34 m/s high-speed shot registers +X goal cleanly without tunneling")
+
+	# Weather physics: Rain rolls farther than Snow
+	var b_rain := HD2DBall.new()
+	var b_snow := HD2DBall.new()
+	add_child(b_rain)
+	add_child(b_snow)
+	b_rain.apply_weather(MatchConfig.get_weather(MatchConfig.WeatherType.RAIN))
+	b_snow.apply_weather(MatchConfig.get_weather(MatchConfig.WeatherType.SNOW))
+	b_rain.reset_center(Vector3.ZERO)
+	b_snow.reset_center(Vector3.ZERO)
+	b_rain.kick(Vector3(1, 0, 0), 18.0, 0.0, null, 0)
+	b_snow.kick(Vector3(1, 0, 0), 18.0, 0.0, null, 0)
+	for _k in range(60):
+		b_rain.step_physics(MatchConfig.FIXED_DT)
+		b_snow.step_physics(MatchConfig.FIXED_DT)
+	_check(b_rain.global_position.x > b_snow.global_position.x + 1.5, "Rain pitch rolls noticeably farther than heavy Snow pitch (%.1fm vs %.1fm)" % [b_rain.global_position.x, b_snow.global_position.x])
+	b_curve.queue_free()
+	b_rain.queue_free()
+	b_snow.queue_free()
+	await get_tree().process_frame
+
+	# 3. Stat-Coupled Individualized AI Profiles (Low stat -> degrades BOTH perception & execution!)
+	var low_p: PlayerMindProfile = PlayerMindProfile.build_for_player("deep_playmaker", {"passing": 40, "shooting": 40, "defending": 40, "stamina": 50}, 1001, 1)
+	var high_p: PlayerMindProfile = PlayerMindProfile.build_for_player("deep_playmaker", {"passing": 92, "shooting": 92, "defending": 92, "stamina": 90}, 1001, 1)
+	var diff_match_p: PlayerMindProfile = PlayerMindProfile.build_for_player("deep_playmaker", {"passing": 92, "shooting": 92, "defending": 92, "stamina": 90}, 7777, 1)
+	_check(low_p.get_scan_radius(40.0, 90.0) < high_p.get_scan_radius(92.0, 90.0) - 10.0, "Low passing stat sharply reduces AI vision scan radius")
+	_check(low_p.get_execution_error_deg(40.0, 90.0) > high_p.get_execution_error_deg(92.0, 90.0) * 3.0, "Low stat increases physical execution scatter error")
+	_check(low_p.get_gk_reaction_delay(40.0, 90.0, 0.18) > high_p.get_gk_reaction_delay(92.0, 90.0, 0.18) * 1.8, "Low GK stat slows goalkeeper dive reaction delay")
+	_check(low_p.get_tackle_foul_chance(40.0, 90.0, false, true) > high_p.get_tackle_foul_chance(92.0, 90.0, false, true) + 0.15, "Low defending stat increases mistimed tackle foul risk")
+	_check(PlayerMindProfile.effective_stat(85.0, 15.0) < PlayerMindProfile.effective_stat(85.0, 90.0) - 15.0, "Fatigue below 55% stamina measurably degrades effective stat")
+	_check(not is_equal_approx(high_p.risk_appetite, diff_match_p.risk_appetite) or high_p.mindset != diff_match_p.mindset, "Different match seeds give AI players distinct per-match mindsets & decision weights")
+
+	var agg_before: float = high_p.aggression
+	high_p.on_yellow_card()
+	_check(high_p.has_yellow_card and high_p.aggression <= agg_before * 0.40, "Yellow card drops AI aggression by >= 60% immediately")
+
+	var adapt := PlayerMindProfile.MatchAdaptation.new()
+	adapt.record_through_call()
+	adapt.record_through_call()
+	adapt.record_through_call()
+	_check(adapt.get_defensive_line_drop(0.85) > 2.0, "MatchAdaptation drops defensive line after repeated user through-ball calls")
+
+	# 4. Autonomous Off-Ball Call, Second-Man Press (4s + Zone Leash/Overload) & GK Rush Evaluators
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var test_nodes: Array[HD2DFootballer] = []
+	var make_fb := func(tid: int, pos: Vector3, is_gk: bool, is_u: bool, p_will: float, def_s: float, arch: String) -> HD2DFootballer:
+		var f := HD2DFootballer.new()
+		f.setup(tid, "T%d_%s" % [tid, arch], "res://assets/sprites/player.png", pos, is_u, is_gk, Color.WHITE, {"pace": 75, "passing": 82, "shooting": 75, "defending": def_s, "gk_reflex": 82, "stamina": 85}, p_will)
+		f.configure_tactics("CM", "GK" if is_gk else "MID", 14.0, PlayerMindProfile.build_for_player(arch, {"passing": 82, "defending": def_s}, 99, test_nodes.size()), 0)
+		add_child(f)
+		f.global_position = pos
+		test_nodes.append(f)
+		return f
+
+	var carrier: HD2DFootballer = make_fb.call(0, Vector3(10.0, 0, 0.0), false, false, 0.85, 72.0, "deep_playmaker")
+	var caller: HD2DFootballer = make_fb.call(0, Vector3(36.0, 0, 4.0), false, true, 0.85, 70.0, "poacher")
+	var opp_gk: HD2DFootballer = make_fb.call(1, Vector3(49.0, 0, 0.0), true, false, 0.8, 70.0, "shot_stopper")
+	var opp_cb: HD2DFootballer = make_fb.call(1, Vector3(26.0, 0, 0.0), false, false, 0.8, 76.0, "stopper_cb")
+
+	# 4a. Offside call -> AI REFUSES!
+	var off_call: Dictionary = AICallEvaluator.evaluate_offball_call(caller, carrier, AICallEvaluator.CallType.THROUGH_BALL, test_nodes, 1.0, rng)
+	_check(not bool(off_call["accepted"]) and str(off_call["reason_th"]).contains("ล้ำหน้า"), "AI Carrier REFUSES offside through-ball call (%s)" % str(off_call["reason_th"]))
+
+	# 4b. Open onside call -> AI ACCEPTS!
+	caller.global_position = Vector3(20.0, 0, 12.0)
+	var open_call: Dictionary = AICallEvaluator.evaluate_offball_call(caller, carrier, AICallEvaluator.CallType.GROUND_PASS, test_nodes, 1.0, rng)
+	_check(bool(open_call["accepted"]), "AI Carrier ACCEPTS open onside ground pass call (%s)" % str(open_call["reason_th"]))
+
+	# 4c. Low trust carrier -> AI REFUSES!
+	carrier.pass_willingness = 0.12
+	var low_trust_call: Dictionary = AICallEvaluator.evaluate_offball_call(caller, carrier, AICallEvaluator.CallType.GROUND_PASS, test_nodes, 1.0, rng)
+	_check(not bool(low_trust_call["accepted"]), "Low-trust AI Carrier REFUSES pass call (%s)" % str(low_trust_call["reason_th"]))
+
+	# 4d. Second-Man Press (min 4.0s in zone, tapers & recovers when dragged outside zone leash / overloaded!)
+	var sp := AICallEvaluator.SecondManPressController.new()
+	var mate_def: HD2DFootballer = make_fb.call(0, Vector3(-15.0, 0, 0.0), false, false, 0.8, 86.0, "destroyer_dm")
+	mate_def.zone_anchor = Vector3(-15.0, 0, 0.0)
+	mate_def.zone_leash_radius = 12.0
+	opp_cb.global_position = Vector3(-10.0, 0, 0.0)
+	var sp_req: Dictionary = sp.request_press(opp_cb, opp_cb.global_position, test_nodes, 0, caller)
+	_check(bool(sp_req["ok"]) and sp.presser == mate_def, "Second-Man Press selects nearest eligible outfield teammate (not user/GK)")
+	var st_35: Dictionary = sp.update(3.5, opp_cb, opp_cb.global_position, test_nodes, 0)
+	_check(str(st_35["state"]) == "PRESSING" and is_equal_approx(float(st_35["intensity"]), 1.0), "Second-Man Presser sustains full press intensity inside zone before 4.0s")
+	# Drag presser beyond zone leash (20m away from anchor, leash = 12m) & add extra opponent in zone!
+	mate_def.global_position = Vector3(5.0, 0, 0.0)
+	var opp_ov1: HD2DFootballer = make_fb.call(1, Vector3(-16.0, 0, 3.0), false, false, 0.8, 70.0, "poacher")
+	var opp_ov2: HD2DFootballer = make_fb.call(1, Vector3(-14.0, 0, -4.0), false, false, 0.8, 70.0, "inside_forward")
+	var st_over: Dictionary = sp.update(0.6, opp_cb, opp_cb.global_position, test_nodes, 0)
+	_check(str(st_over["state"]) == "RECOVER_ZONE" or float(st_over["intensity"]) < 0.75, "Second-Man Presser tapers/recovers to zone when dragged past leash & overloaded (state=%s, int=%.2f)" % [str(st_over["state"]), float(st_over["intensity"])])
+	sp.clear()
+
+	# 4e. GK Rush Evaluator (Accepts close loose ball vs Refuses risky covered attacker!)
+	var our_gk: HD2DFootballer = make_fb.call(0, Vector3(-49.5, 0, 0.0), true, false, 0.8, 84.0, "sweeper_keeper")
+	opp_ov1.global_position = Vector3(-28.0, 0, 0.0)
+	var gk_yes: Dictionary = AICallEvaluator.evaluate_gk_rush(our_gk, Vector3(-44.0, 0, 0.0), opp_ov1, test_nodes, -MatchConfig.PITCH_HALF_X, rng)
+	_check(bool(gk_yes["accepted"]), "GK Rush ACCEPTS when GK clearly arrives first to loose ball in box (%s)" % str(gk_yes["reason_th"]))
+	# Now place attacker with ball 15m out AND defender already covering goal-side -> GK REFUSES!
+	opp_ov1.global_position = Vector3(-35.0, 0, 0.0)
+	mate_def.global_position = Vector3(-37.0, 0, 0.5)
+	var gk_no: Dictionary = AICallEvaluator.evaluate_gk_rush(our_gk, Vector3(-35.0, 0, 0.0), opp_ov1, test_nodes, -MatchConfig.PITCH_HALF_X, rng)
+	_check(not bool(gk_no["accepted"]), "GK Rush REFUSES when defender covers attacker & rushing risks goal (%s)" % str(gk_no["reason_th"]))
+
+	# 5. Official Football Rules FSM (Throw-in, Corner, Goal Kick, Offside, Penalty, 2nd Yellow->Red, Halftime)
+	var rules := MatchRulesEngine.new()
+	var r_th: Dictionary = rules.process_ball_event({"type": "out_touchline", "pos": Vector3(12.0, 0.24, 34.5), "last_team": 0})
+	_check(int(r_th["phase"]) == MatchRulesEngine.Phase.THROW_IN and int(r_th["restart_team"]) == 1, "Touchline out triggers THROW_IN for opposite team")
+	var r_cor: Dictionary = rules.process_ball_event({"type": "out_goal_right", "pos": Vector3(52.8, 0.24, 12.0), "last_team": 1})
+	_check(int(r_cor["phase"]) == MatchRulesEngine.Phase.CORNER_KICK and int(r_cor["restart_team"]) == 0, "Defender clearing over own goal line triggers CORNER_KICK")
+	var r_gk: Dictionary = rules.process_ball_event({"type": "out_goal_right", "pos": Vector3(52.8, 0.24, 12.0), "last_team": 0})
+	_check(int(r_gk["phase"]) == MatchRulesEngine.Phase.GOAL_KICK and int(r_gk["restart_team"]) == 1, "Attacker shooting over goal line triggers GOAL_KICK")
+
+	# Offside receive check
+	carrier.global_position = Vector3(10.0, 0, 0.0)
+	caller.global_position = Vector3(38.0, 0, 2.0)
+	opp_cb.global_position = Vector3(24.0, 0, 0.0)
+	opp_gk.global_position = Vector3(49.0, 0, 0.0)
+	rules.record_pass_offside_snapshot(carrier, test_nodes)
+	var off_rec: Dictionary = rules.check_offside_on_receive(caller)
+	_check(bool(off_rec["offside"]) and rules.offside_line_timer > 0.0, "MatchRulesEngine flags Offside on receive and activates visual offside line")
+
+	# Foul inside box -> Penalty Kick + 2nd Yellow = Red Card send-off!
+	caller.global_position = Vector3(44.0, 0, 2.0) # Inside Team 1's defending penalty box!
+	var pen1: Dictionary = rules.evaluate_tackle_foul(opp_cb, caller, false, true, false, rng, true)
+	_check(bool(pen1["penalty"]) and int(pen1["phase"]) == MatchRulesEngine.Phase.PENALTY_KICK, "Foul inside defending penalty box awards PENALTY_KICK")
+	var pen2: Dictionary = rules.evaluate_tackle_foul(opp_cb, caller, false, true, false, rng, true)
+	_check(bool(pen2["sent_off"]) and opp_cb.red_card, "Second yellow card sends player off with Red Card")
+
+	# Halftime side swap
+	_check(rules.get_attack_dir(0) > 0.0, "Team 0 attacks +X in First Half")
+	rules.trigger_halftime()
+	_check(rules.get_attack_dir(0) < 0.0 and rules.second_half, "Halftime switches Team 0 attack direction to -X for Second Half")
+
+	# Cleanup temporary test footballers cleanly (zero leaks!)
+	for tn: HD2DFootballer in test_nodes:
+		if is_instance_valid(tn):
+			tn.queue_free()
+	await get_tree().process_frame
+
+	# 6. Live 11v11 MatchScene Verification (22 players + 2D Radar + 5-button EA FC Controls)
+	GameState.start_new_career("player", "club_d4_01", "ทดสอบ11v11")
+	EditionConfig.set_edition(EditionConfig.Edition.MOBILE)
+	GameState.match_played_this_week = false
+	GameState.build_match_context()
+	var m11: Node = (load("res://scenes/match/match_scene.tscn") as PackedScene).instantiate()
+	add_child(m11)
+	await get_tree().process_frame
+	var plist: Array = m11.get("_players")
+	_check(plist.size() == 22, "Live MatchScene spawns exact 11v11 (22 footballers, got %d)" % plist.size())
+	var radar_n: Node = m11.find_child("MatchRadar2D", true, false)
+	_check(radar_n != null and is_instance_valid(radar_n), "Live MatchScene mounts translucent MatchRadar2D minimap")
+	for _s in range(15):
+		await get_tree().physics_frame
+	m11.queue_free()
+	await get_tree().process_frame
+
 

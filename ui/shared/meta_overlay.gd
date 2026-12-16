@@ -14,7 +14,7 @@ var _status_strength: float = 0.0
 func _ready() -> void:
 	layer = 12
 	_edge_control = _MetaEdgeDrawer.new()
-	_edge_control.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_edge_control.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_edge_control.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_edge_control)
 

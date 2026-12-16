@@ -80,8 +80,8 @@ func has_multi_panel_hud() -> bool:
 
 
 func get_default_match_side_size() -> int:
-	# 5v5 on Mobile APK (snappy 60 FPS & clear on phone screen), 7v7 on PC Extended
-	return 7 if is_pc_extended() else 5
+	# Full 11v11 (22 players) on official 105m x 68m FIFA/EA FC pitch across both Mobile APK & PC Extended!
+	return 11
 
 
 func get_active_sim_divisions_count() -> int:

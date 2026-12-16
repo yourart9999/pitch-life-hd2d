@@ -352,7 +352,7 @@ static func make_club_crest(
 	if trimmed != "":
 		var lbl := make_label(trimmed, maxi(9, int(round(float(s) * 0.34))), Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, false)
 		lbl.name = "InitialsLabel"
-		lbl.set_anchors_preset(Control.PRESET_FULL_RECT)
+		lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		lbl.add_theme_color_override("font_outline_color", Color(0.05, 0.07, 0.11, 0.95))
